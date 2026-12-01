@@ -44,10 +44,12 @@ class Harness(QObject):
     _on_suggestion_clicked = MainWindow._on_suggestion_clicked
     _on_return = MainWindow._on_return
     _move_suggestion = MainWindow._move_suggestion
+    _set_search_text = MainWindow._set_search_text
 
     def __init__(self, words=(), **config):
         super().__init__()
         self._service = FakeService(words)
+        self._suppress_suggest = False
         self.history = None
         self._config = {
             "history_enabled": False,

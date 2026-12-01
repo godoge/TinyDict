@@ -878,6 +878,10 @@ class MainWindow(QMainWindow):
         self._view.setHtml(welcome_page(self._current_theme_mode()), QUrl("mdx://0/"))
         self._suggest_timer = QTimer(self, singleShot=True, interval=250)
         self._suggest_timer.timeout.connect(self._refresh_suggestions)
+        # 程序化填入搜索框（划词查词 / 方向键选词）时抑制联想刷新，
+        # 但不能 blockSignals：Qt 靠 textChanged 刷新 QLineEdit 自带的
+        # 清除按钮，阻塞后按钮不会亮起（划词后清除按钮不出现的根因）。
+        self._suppress_suggest = False
         # 启动时搜索框是空的，先把最近查过的词列出来（有历史才显示）
         self._refresh_suggestions()
 
@@ -1293,7 +1297,21 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ 搜索建议
     def _on_text_changed(self, text: str):
+        # 抑制期只跳过联想刷新；textChanged 照常发射，QLineEdit 内部的
+        # 清除按钮得以按内容显隐。
+        if self._suppress_suggest:
+            return
         self._suggest_timer.start()
+
+    def _set_search_text(self, word: str):
+        """程序化填入搜索框：不触发联想刷新，但保留 textChanged 信号。"""
+        if self.search_edit.text() == word:
+            return
+        self._suppress_suggest = True
+        try:
+            self.search_edit.setText(word)
+        finally:
+            self._suppress_suggest = False
 
     def _refresh_suggestions(self):
         text = self.search_edit.text().strip()
@@ -1378,15 +1396,13 @@ class MainWindow(QMainWindow):
             return
         self.suggest_list.scrollToItem(item)
         # 与鼠标点击行为保持一致：仅在配置要求时才同步填入搜索框。
-        # 填入前必须阻塞 textChanged，否则会立刻触发新一轮联想刷新，
-        # 把刚移动过去的高亮冲掉。
+        # 用 _set_search_text 抑制联想刷新（否则会把刚移动过去的高亮冲掉），
+        # 同时保留 textChanged 让清除按钮正常显隐。
         if self._config["fill_input_on_select"]:
             # 与点击候选一致取 UserRole：历史条目的显示文本带时间后缀，
             # 直接把 item.text() 填进搜索框会把时间戳也带进去。
             word = str(item.data(Qt.ItemDataRole.UserRole) or item.text())
-            self.search_edit.blockSignals(True)
-            self.search_edit.setText(word)
-            self.search_edit.blockSignals(False)
+            self._set_search_text(word)
 
     def _on_return(self):
         # 上下键选中的候选词优先于输入框原文：未开启「填入搜索框」时，
@@ -1657,10 +1673,8 @@ class MainWindow(QMainWindow):
         # 固定标题条先于渲染更新：收录页 / 未收录页 / 加载中页共用同一个词形。
         self._update_entry_header()
 
-        if sync_input and self.search_edit.text() != word:
-            self.search_edit.blockSignals(True)
-            self.search_edit.setText(word)
-            self.search_edit.blockSignals(False)
+        if sync_input:
+            self._set_search_text(word)
 
         # 记录本次实际参与查询的词库（只有已挂载完成的才参与），
         # 供后续「新词库挂载完成 → 结果是否不完整」的判断使用。
@@ -2076,8 +2090,15 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- 对外接口
     def bring_up_and_lookup(self, word: str):
-        """划词取词后：唤起窗口并查询。"""
-        self.show()
+        """划词取词后：唤起窗口并查询。
+
+        窗口最小化到任务栏时，单纯 show() 不会把它恢复出来（实测
+        windowState 仍是 WindowMinimized），必须先 showNormal()。
+        """
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
         self.raise_()
         self.activateWindow()
         self.do_lookup(word)
