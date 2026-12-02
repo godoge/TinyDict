@@ -161,9 +161,9 @@ class NoteIoTest(unittest.TestCase):
     def test_生词本备份里没有笔记的词被跳过(self):
         payload = {
             "app": "TinyDict", "type": "tinydict-wordbook", "version": 1,
-            "groups": ["默认分组"],
+            "groups": ["默认生词本"],
             "words": [
-                {"word": "a", "groups": ["默认分组"], "added_at": ""},
+                {"word": "a", "groups": ["默认生词本"], "added_at": ""},
                 {"word": "b", "groups": [], "added_at": "", "note": "有笔记"},
             ],
         }

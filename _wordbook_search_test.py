@@ -28,7 +28,7 @@ IN_GROUP = ["Apple", "pineapple", "Banana"]
 def _seed(wb: WordBook):
     g = wb.add_group("考研")
     for w in WORDS:
-        wb.add(w)                       # 全部进默认分组
+        wb.add(w)                       # 全部进默认生词本
     for w in IN_GROUP:
         wb.add(w, g.id)                 # 其中几个也进「考研」
     return g
@@ -77,7 +77,7 @@ class SearchDataTests(_DbCase):
                          {"Apple", "pineapple"})
         self.assertEqual(set(self._words(DEFAULT_GROUP_ID, kw="app")),
                          {"Apple", "apple pie", "pineapple"})
-        # 「全部」与「默认分组」在当前数据下集合相同，但计数走的是不同表
+        # 「全部」与「默认生词本」在当前数据下集合相同，但计数走的是不同表
         self.assertEqual(set(self._words(ALL_GROUPS, kw="app")),
                          {"Apple", "apple pie", "pineapple"})
 
@@ -132,11 +132,12 @@ class SearchUiTests(_DbCase):
         self.assertIn(str(len(WORDS)), label)
         self.assertIn("匹配", label)
 
-    def test_无匹配时禁用加入分组按钮(self):
+    def test_无匹配时禁用词表批量操作(self):
         self.dlg._search.setText("zzzz")
         self.assertEqual(self._shown(), [])
-        self.assertFalse(self.dlg._btn_add_to.isEnabled())
-        self.assertFalse(self.dlg._btn_delete.isEnabled())
+        self.assertFalse(hasattr(self.dlg, "_btn_add_to"))
+        _, _, _, act_remove = self.dlg._build_word_menu([])
+        self.assertFalse(act_remove.isEnabled())
 
     def test_回车查第一条匹配(self):
         seen = []
@@ -145,11 +146,10 @@ class SearchUiTests(_DbCase):
         self.dlg._lookup_first()
         self.assertEqual(seen, ["Banana"])
 
-    def test_清空按钮的提示说明范围不受搜索影响(self):
+    def test_没有清空按钮(self):
         self.dlg._search.setText("app")
-        self.assertIn("不受上方搜索影响", self.dlg._btn_clear.toolTip())
-        self.dlg._search.clear()
-        self.assertEqual(self.dlg._btn_clear.toolTip(), "")
+        self.assertFalse(hasattr(self.dlg, "_btn_clear"))
+        self.assertFalse(hasattr(self.dlg, "_btn_delete"))
 
     def test_左栏切换分组保留关键词并按新分组过滤(self):
         self.dlg._search.setText("app")

@@ -22,6 +22,8 @@ import json
 from datetime import datetime
 from typing import Dict, List, Sequence, Tuple
 
+from .database import BOOK_COLORS
+
 __all__ = [
     "BACKUP_TYPE", "BACKUP_VERSION", "MAX_IMPORT_VERSION", "GROUP_SEP",
     "GROUP_TIME_COLUMN", "ExportRow",
@@ -103,11 +105,15 @@ def dump_csv(rows: Sequence) -> str:
 
 
 def dump_json(rows: Sequence, groups: Sequence[str],
-              exported_at: str = "") -> str:
+              exported_at: str = "", group_kinds: Dict = None,
+              group_colors: Dict = None) -> str:
     """完整备份：分组清单 + 每个词的分组归属与各自的时间。
 
     字段顺序与 Android ``dumpJson`` 一致，便于两边导出文件做逐字节比对；
     ``group_added_at`` 是可选扩展字段，老软件读不懂时直接忽略。
+    ``group_kinds`` / ``group_colors`` 是 PC 端新增的可选字段（单词本名 →
+    属性 / 颜色），用来保留词汇库锁定状态与图标色；旧备份没有时按生词本、
+    按最少使用重新取色。Android 端会忽略它不认识的键。
     """
     words: List[Dict] = []
     for row in rows:
@@ -123,6 +129,20 @@ def dump_json(rows: Sequence, groups: Sequence[str],
         "groups": list(groups),
         "words": words,
     }
+    if group_kinds:
+        # 追加在末尾：老字段顺序与 Android 导出逐字节一致，Android 端忽略
+        # 它不认识的键；只写 library，vocab 是缺省值，文件更小。
+        payload["group_kinds"] = {
+            str(name): str(kind)
+            for name, kind in group_kinds.items()
+            if kind == "library"
+        }
+    if group_colors:
+        payload["group_colors"] = {
+            str(name): str(color).upper()
+            for name, color in group_colors.items()
+            if str(color or "").upper() in BOOK_COLORS
+        }
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
@@ -271,9 +291,11 @@ def is_backup(text: str, path: str = "") -> bool:
 def parse_backup(text: str) -> Dict:
     """解析 JSON 备份；格式不符抛 ValueError（界面层转成提示）。
 
-    返回 ``{'groups': [分组名…], 'words': [{'word','groups','added_at',
-    'group_added_at'}…]}``。v1 / v2 都能读，v1 没有 ``group_added_at`` 时
-    由 [align_group_times] 统一回退到词级 ``added_at``。
+    返回 ``{'groups': [分组名…], 'words': [...], 'group_kinds': {...},
+    'group_colors': {单词本名: #RRGGBB}}``。
+    v1 / v2 都能读，v1 没有 ``group_added_at`` 时由 [align_group_times]
+    统一回退到词级 ``added_at``；没有 ``group_kinds`` 时按生词本处理，
+    没有 ``group_colors`` 时由数据层按最少使用重新取色。
     """
     try:
         data = json.loads((text or "").lstrip("\ufeff"))
@@ -291,6 +313,25 @@ def parse_backup(text: str) -> Dict:
     raw_groups = data.get("groups")
     groups = [str(g).strip() for g in raw_groups] if isinstance(raw_groups, list) else []
     groups = [g for g in groups if g]
+
+    # PC 端可选扩展：记录哪些单词本是词汇库。字段畸形时按缺省生词本处理，
+    # 不能让一个坏字段把整个备份判为非法。
+    group_kinds: Dict[str, str] = {}
+    raw_kinds = data.get("group_kinds")
+    if isinstance(raw_kinds, dict):
+        for name, value in raw_kinds.items():
+            key, kind = str(name).strip(), str(value).strip()
+            if key and kind in ("vocab", "library"):
+                group_kinds[key] = kind
+
+    # PC 端可选扩展：每本单词本的图标色。字段畸形时忽略，交给数据层取色。
+    group_colors: Dict[str, str] = {}
+    raw_colors = data.get("group_colors")
+    if isinstance(raw_colors, dict):
+        for name, value in raw_colors.items():
+            key, color = str(name).strip(), str(value or "").strip().upper()
+            if key and color in BOOK_COLORS:
+                group_colors[key] = color
 
     raw_words = data.get("words")
     words: List[Dict] = []
@@ -312,7 +353,8 @@ def parse_backup(text: str) -> Dict:
                           "groups": [g for g in gs if g],
                           "added_at": added,
                           "group_added_at": times})
-    return {"groups": groups, "words": words}
+    return {"groups": groups, "words": words,
+            "group_kinds": group_kinds, "group_colors": group_colors}
 
 
 def ext_of(path: str) -> str:

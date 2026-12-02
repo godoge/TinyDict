@@ -3,9 +3,9 @@
 ``.venv/Scripts/python.exe _star_group_test.py`` 即可运行（offscreen Qt，不需真词库）。
 
 背景：数据层有个不变量「每个生词至少属于一个分组」，移出最后一个非默认
-分组时会自动归入默认分组。这对生词本窗口的「从本分组移除」是对的，但对
+分组时会自动归入默认生词本。这对生词本窗口的「从本分组移除」是对的，但对
 ★ 下拉的「取消收藏」是错的——用户取消自建分组里的收藏后，词会莫名其妙
-出现在默认分组里。修复方式是给移出操作加 rehome 开关：★ 下拉用
+出现在默认生词本里。修复方式是给移出操作加 rehome 开关：★ 下拉用
 rehome=False（彻底删除），生词本窗口保持默认的 rehome=True。
 """
 
@@ -18,7 +18,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QLabel, QToolButton
-from tinydict.core.database import Database, DEFAULT_GROUP_ID
+from tinydict.core.database import (
+    Database, DEFAULT_GROUP_ID, GROUP_KIND_LIBRARY,
+)
 from tinydict.core.wordbook import WordBook
 from tinydict.ui.main_window import MainWindow, _StayOpenMenu
 
@@ -54,13 +56,13 @@ class _DbCase(unittest.TestCase):
 class RehomeSwitchTests(_DbCase):
     """数据层：rehome 开关的行为。"""
 
-    def test_默认_rehomeTrue_移出最后一个非默认分组会归入默认分组(self):
+    def test_默认_rehomeTrue_移出最后一个非默认生词本会归入默认生词本(self):
         self.wb.add("Apple", self.group.id)
         self.wb.remove_from_group("Apple", self.group.id)   # 生词本窗口语义
-        self.assertEqual(self._groups("Apple"), ["默认分组"])
+        self.assertEqual(self._groups("Apple"), ["默认生词本"])
         self.assertTrue(self._in_default("Apple"))
 
-    def test_rehomeFalse_移出最后一个非默认分组会彻底删除(self):
+    def test_rehomeFalse_移出最后一个非默认生词本会彻底删除(self):
         self.wb.add("Apple", self.group.id)
         self.wb.remove_from_group("Apple", self.group.id, rehome=False)
         self.assertEqual(self._groups("Apple"), [])
@@ -68,7 +70,7 @@ class RehomeSwitchTests(_DbCase):
         self.assertFalse(self.wb.has("Apple"))
         self.assertEqual(self._rows(), [])
 
-    def test_rehomeFalse_移出默认分组也彻底删除(self):
+    def test_rehomeFalse_移出默认生词本也彻底删除(self):
         self.wb.add("Apple", DEFAULT_GROUP_ID)
         self.wb.remove_from_group("Apple", DEFAULT_GROUP_ID, rehome=False)
         self.assertFalse(self.wb.has("Apple"))
@@ -77,14 +79,14 @@ class RehomeSwitchTests(_DbCase):
         self.wb.add("Apple", DEFAULT_GROUP_ID)
         self.wb.add("Apple", self.group.id)
         self.wb.remove_from_group("Apple", self.group.id, rehome=False)
-        self.assertEqual(self._groups("Apple"), ["默认分组"])
-        # 再取消剩下的最后一个分组 → 彻底删除，不再兜底归回默认分组
+        self.assertEqual(self._groups("Apple"), ["默认生词本"])
+        # 再取消剩下的最后一个分组 → 彻底删除，不再兜底归回默认生词本
         self.wb.remove_from_group("Apple", DEFAULT_GROUP_ID, rehome=False)
         self.assertEqual(self._groups("Apple"), [])
         self.assertFalse(self.wb.has("Apple"))
         self.assertEqual(self._rows(), [])
 
-    def test_依次取消全部分组后不会出现在默认分组(self):
+    def test_依次取消全部分组后不会出现在默认生词本(self):
         g2 = self.wb.add_group("雅思")
         self.wb.add("Apple", DEFAULT_GROUP_ID)
         self.wb.add("Apple", self.group.id)
@@ -161,14 +163,14 @@ class StarMenuTests(_DbCase):
         return [(g.name, a.isChecked(), self.wb.has("Apple", g.id))
                 for a, g in zip(self._actions(), self.wb.groups())]
 
-    def test_加入自建分组再取消_重新打开不会出现在默认分组(self):
-        """用户报的场景：从自建分组取消收藏，词跑到默认分组。"""
+    def test_加入自建分组再取消_重新打开不会出现在默认生词本(self):
+        """用户报的场景：从自建分组取消收藏，词跑到默认生词本。"""
         self._click_group(self.group.id)          # 勾「考研」（唯一分组）
         self.assertEqual(self._groups("Apple"), ["考研"])
         self._click_group(self.group.id)          # 取消「考研」
         self.assertFalse(self.wb.has("Apple"))
         state = self._checked_after_reopen()
-        self.assertEqual(state, [("默认分组", False, False),
+        self.assertEqual(state, [("默认生词本", False, False),
                                  ("考研", False, False)])
         self.assertFalse(self.h._star_filled)
         self.assertEqual(self.h.star_icon_calls[-1], False)
@@ -181,9 +183,9 @@ class StarMenuTests(_DbCase):
         self.assertTrue(self.h._star_filled)
         self.assertEqual(self.h.star_icon_calls[-1], True)
 
-    def test_先默认再自建_取消默认分组后只剩自建分组(self):
+    def test_先默认再自建_取消默认生词本后只剩自建分组(self):
         self.wb.add("Apple", DEFAULT_GROUP_ID)
-        self._open_menu()                        # 重建，带上默认分组的勾选
+        self._open_menu()                        # 重建，带上默认生词本的勾选
         self._click_group(self.group.id)
         self._click_group(DEFAULT_GROUP_ID)
         self.assertEqual(self._groups("Apple"), ["考研"])
@@ -198,6 +200,19 @@ class StarMenuTests(_DbCase):
         self._click_group(DEFAULT_GROUP_ID)
         self.assertEqual(self._groups("Apple"), ["考研", "雅思"])
         self.assertIn("已从", self.h._status_info.text())
+
+    def test_词汇库不出现在收藏菜单(self):
+        # 词汇库锁定：★ 菜单只列生词本，不显示也不让勾选归档库
+        lib = self.wb.add_group("归档库")
+        self.wb.add("Apple", lib.id)
+        self.wb.set_group_kind(lib.id, GROUP_KIND_LIBRARY)
+        self.h._star_menu.hide()
+        self.app.processEvents()
+        self._open_menu()
+        texts = [a.text() for a in self._actions()]
+        self.assertTrue(any("考研" in t for t in texts))
+        self.assertFalse(any("归档库" in t for t in texts))
+        self.assertIn("归档库", self._groups("Apple"))
 
     def test_取消最后一个分组时状态栏提示彻底取消收藏(self):
         self._click_group(self.group.id)

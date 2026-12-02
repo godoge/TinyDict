@@ -28,10 +28,10 @@ FORMATS = ("csv", "txt", "json")
 def format_hint(ext: str) -> str:
     """格式说明。写成函数而不是模块级字典，语言切换后才不会残留旧译文。"""
     if ext == "txt":
-        return _("每行一个词，不含分组与收藏时间，适合纯词表。")
+        return _("每行一个词，不含单词本与收藏时间，适合纯词表。")
     if ext == "json":
-        return _("完整备份：保留分组结构（含空分组）与各分组收藏时间。")
-    return _("含分组与各分组收藏时间，Excel 可直接打开。")
+        return _("完整备份：保留单词本结构（含空单词本）与各单词本收藏时间。")
+    return _("含单词本与各单词本收藏时间，Excel 可直接打开。")
 
 
 # 这两个 QSS 只作用于本对话框：wb_qss 里没有 QCheckBox / QRadioButton 规则，

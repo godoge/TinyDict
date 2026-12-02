@@ -13,7 +13,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtCore import QByteArray, QEvent, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel,
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
     QSizePolicy, QSplitter, QStatusBar, QTabBar, QTextEdit, QToolButton,
     QVBoxLayout, QWidget,
@@ -26,7 +26,9 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from urllib.parse import unquote
 
 from ..core.query import DictionaryService, EntryResult
-from ..core.wordbook import DEFAULT_GROUP_ID, WordBook
+from ..core.wordbook import (
+    DEFAULT_GROUP_ID, GROUP_KIND_LIBRARY, GROUP_KIND_VOCAB, WordBook,
+)
 from ..core.history import HistoryBook, display_text
 from ..core.database import Database
 from ..core.notes import Notes
@@ -38,6 +40,7 @@ from . import theme as _theme
 from .icons import nav_icon, note_dot_icon, star_icon
 from .about_dialog import AboutDialog, RELEASES_URL, REPO_URL
 from .dict_manager_dialog import DictManagerDialog
+from .group_dialog import NewGroupDialog
 from .history_dialog import HistoryDialog
 from .resource_inliner import inline_resources
 from .scheme_handler import MdxSchemeHandler
@@ -53,7 +56,10 @@ _VIRTUAL_ENTRY_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 # 固定词条标题条的厚度：单行结构（词形 + 右侧工具胶囊）。
 # 写死并配合 _view 的 Expanding 策略，收录 / 未收录 / 笔记开合 / 窗口缩放
 # 都不会把它撑高或压矮。52px 给圆角胶囊留出上下呼吸空间。
-_ENTRY_HEADER_HEIGHT = 52
+# 两行固定标题条：第一行词形 + 工具胶囊，第二行词汇库胶囊。
+# 两行都在同一条底部分隔线之上，词典内容从分隔线下方才开始。
+# 固定高度：收录 / 未收录 / 有无胶囊 / 笔记开合 / 缩放都不让标题条跳变。
+_ENTRY_HEADER_HEIGHT = 76
 
 
 def _esc(s: str) -> str:
@@ -522,8 +528,8 @@ then open <b>Wordbook</b> to review and organize by group
 <b>词库文件夹</b>（自动扫描其中全部词库）—— 即加即用，无需导入</li>
 <li>在上方搜索框输入单词，回车查词，左侧列表为实时联想</li>
 <li>点固定词条标题右侧的 <b>★</b> 弹出菜单，勾选要把当前词条加入的
-<b>生词本分组</b>（可同时加入多个），点<b>「生词本」</b>按分组查看与整理
-（一个词可同时属于多个分组）</li>
+<b>生词本</b>（可同时加入多个），点<b>「单词本」</b>按单词本查看与整理
+（一个词可同时属于多个单词本）</li>
 <li><b>「置顶窗口」</b>可让窗口常驻最前；关闭窗口默认最小化到系统托盘</li>
 <li>默认全局快捷键：<code>Ctrl+Alt+D</code> 显示/隐藏窗口，
 <code>Ctrl+Alt+Q</code> 屏幕划词取词（可在设置中修改）</li>
@@ -995,6 +1001,8 @@ class MainWindow(QMainWindow):
             self._apply_star_icon()
         if getattr(self, "_chk_notes", None) is not None:
             self._refresh_note_indicator()
+        # 胶囊文字是 QSS 画的，不跟主题自动换色，换肤时重建
+        self._refresh_library_badges()
 
     def _apply_star_icon(self):
         """按当前主题 + 收藏状态重画标题条的收藏星。
@@ -1068,7 +1076,7 @@ class MainWindow(QMainWindow):
         for kind, text, tip, slot in (
             ("dict", _("词库"), _("管理 MDX 词库（导入 / 删除 / 优先级）"),
              self.open_dict_manager),
-            ("wordbook", _("生词本"), _("查看生词本"), self.open_wordbook),
+            ("wordbook", _("单词本"), _("查看单词本"), self.open_wordbook),
             ("history", _("历史"), _("查看查询历史"), self.open_history),
         ):
             btn = QToolButton(text=text)
@@ -1159,17 +1167,25 @@ class MainWindow(QMainWindow):
         # 右键「搜索「xxx」」：以选中的文本直接查词
         self._view.search_requested.connect(self.do_lookup)
 
-        # 固定词条标题条：单行结构。左边是词形，右边紧跟一个圆角「工具胶囊」
-        # （★ 收藏 | 分隔线 | ● + 显示笔记）。把三个零散控件收进同一个容器，
-        # 视觉上是一组，不会像第二行那样散在标题条上。无论词库是否收录、
-        # 切到哪一部词典，词形与工具栏的位置都不随词库 HTML 漂移。
+        # 固定词条标题条：两行都在同一条底部分隔线之上。
+        # 第一行：词形 + 圆角「工具胶囊」（★ 收藏 | 分隔线 | ● + 显示笔记）；
+        # 第二行：词汇库胶囊（全局单词本归属，不是词典正文）。
+        # 词典内容从分隔线下方才开始，避免把全局信息混进词条释义。
         self._entry_header = QFrame(objectName="entry_header")
-        # 硬约束厚度：收录 / 未收录 / 有无词典标签 / 笔记开合 / 窗口缩放
-        # 都不该让标题条"跳一下"。
+        # 硬约束厚度：收录 / 未收录 / 有无词典标签 / 有无胶囊 / 笔记开合 /
+        # 窗口缩放都不该让标题条"跳一下"。
         self._entry_header.setFixedHeight(_ENTRY_HEADER_HEIGHT)
-        outer = QHBoxLayout(self._entry_header)
+        header_vbox = QVBoxLayout(self._entry_header)
+        # 底部留 1px 给 header 的 border-bottom：胶囊行若贴到边缘会把这条
+        # 分隔线盖掉，词典内容看起来就和全局信息连成一片了。
+        header_vbox.setContentsMargins(0, 0, 0, 1)
+        header_vbox.setSpacing(0)
+
+        self._entry_header_row = QWidget(objectName="entry_header_row")
+        outer = QHBoxLayout(self._entry_header_row)
         outer.setContentsMargins(12, 0, 12, 0)
         outer.setSpacing(14)
+        header_vbox.addWidget(self._entry_header_row, stretch=1)
 
         # 词形：宽度按词形自适应，过长时右端省略；末尾 spacer 吃掉剩余
         # 宽度，让工具胶囊紧跟词形右侧，而不是被顶到标题条最右端。
@@ -1196,7 +1212,7 @@ class MainWindow(QMainWindow):
         self._btn_star = QToolButton(objectName="entry_star_btn")
         self._btn_star.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonIconOnly)
-        self._btn_star.setToolTip(_("点 ★ 选择加入 / 移出哪些生词本分组"))
+        self._btn_star.setToolTip(_("点 ★ 选择加入 / 移出哪些生词本"))
         self._btn_star.setVisible(False)   # 启动无当前词，先藏起来
         self._star_filled = False         # 未收藏；切换时只重画图标，不改文字
         self._star_menu = _StayOpenMenu(self._btn_star)
@@ -1237,6 +1253,19 @@ class MainWindow(QMainWindow):
         self._entry_header.setVisible(False)
         # 首次绘制：无当前词 → 圆点隐藏 + 默认 tooltip
         self._refresh_note_indicator()
+
+        # 词汇库胶囊行放进食条标题内部，作为第二行；它不是词典正文的一部分。
+        # 胶囊一库一颗、取该库自己的颜色；不在行首另加「词汇库」提示，
+        # 语义由胶囊自身 tooltip 给出。没收录时整行隐藏（首页仍是两行高度
+        # 但不渲染），切词 / 换肤 / 收藏变化重画。
+        self._library_badge_bar = QFrame(objectName="entry_lib_badges")
+        badge_layout = QHBoxLayout(self._library_badge_bar)
+        badge_layout.setContentsMargins(12, 2, 12, 5)
+        badge_layout.setSpacing(6)
+        badge_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        self._library_badge_layout = badge_layout
+        self._library_badge_bar.setVisible(False)
+        header_vbox.addWidget(self._library_badge_bar)
 
         # 词条页容器：顶部词典切换标签 + 固定标题条 + 下方词条内容。
         # 切换标签和标题条都只压在词条内容上方，不再横跨左侧联想列表。
@@ -1575,6 +1604,55 @@ class MainWindow(QMainWindow):
         dot.setToolTip(tip)
         btn.setToolTip(tip)
 
+    def _refresh_library_badges(self):
+        """重建标题条第二行的词汇库胶囊：最多 3 颗 + 灰色「等 N 个」。
+
+        跟 Android ``LibraryBadge`` 同款：只认 kind=library 的本，生词本
+        走 ★ 收藏不在这里显示；每颗颜色取本子自己的 BOOK_COLORS 色。
+        """
+        bar = getattr(self, "_library_badge_bar", None)
+        if bar is None:
+            return
+        layout = self._library_badge_layout
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                # 先脱离父对象：deleteLater 要等事件循环，期间 findChildren
+                # 仍会找到旧胶囊（换肤后拿到上一套配色）。
+                widget.setParent(None)
+                widget.deleteLater()
+
+        word = getattr(self, "_current_word", "")
+        groups = []
+        if word:
+            try:
+                groups = self.wordbook.groups_of_word(word, GROUP_KIND_LIBRARY)
+            except (AttributeError, TypeError):
+                groups = []          # 测试桩 / 老接口：当作没收录
+        if not groups:
+            bar.setVisible(False)
+            return
+
+        mode = self._current_theme_mode()
+        badges = [(g.name, g.color) for g in groups[:3]]
+        if len(groups) > 3:
+            badges.append((_("等 {} 个").format(len(groups)),
+                           _theme.LIBRARY_BADGE_OVERFLOW_COLOR))
+        tip = _("收录于词汇库：{}").format(
+            "、".join(g.name for g in groups))
+        rules = []
+        for index, (name, color) in enumerate(badges):
+            label = QLabel(name, objectName="entry_lib_badge")
+            # 样式必须挂在父容器上、靠动态属性匹配子控件；直接给 QLabel
+            # setStyleSheet 时 border-radius 在这类小标签上仍是直角。
+            label.setProperty("badgeIndex", index)
+            label.setToolTip(tip)
+            layout.addWidget(label)
+            rules.append(_theme.library_badge_qss(color, mode, index))
+        bar.setStyleSheet("".join(rules))
+        bar.setVisible(True)
+
     def _update_entry_header(self):
         """固定标题条只在有当前词条时出现，词形与按钮状态集中刷新。"""
         header = getattr(self, "_entry_header", None)
@@ -1585,6 +1663,7 @@ class MainWindow(QMainWindow):
         self._entry_headword.setText(word)
         self._entry_headword.setToolTip(word)
         self._refresh_note_indicator()
+        self._refresh_library_badges()
         # 从欢迎页进入第一个词条：按配置把笔记面板展开（或保持收起）。
         self._apply_notes_visibility()
 
@@ -1828,8 +1907,9 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ 生词本分组
     def _reload_groups(self):
-        """生词本分组 / 生词变化时刷新标题条 ★（下拉菜单在打开时按需重建）。"""
+        """生词本分组 / 生词变化时刷新 ★ 与词汇库胶囊（下拉按需重建）。"""
         self._update_star()
+        self._refresh_library_badges()
 
     def _selected_group_id(self) -> int:
         """生词本窗口打开时默认定位到的分组（持久化在配置里）。"""
@@ -1841,27 +1921,30 @@ class MainWindow(QMainWindow):
             return DEFAULT_GROUP_ID
         # 分组可能已被删除，而配置里的旧 id 不会自动清理：
         # 直接拿它去查词会得到空列表（左栏却仍显示「全部（N）」，看着像 bug）。
-        # 所以这里校验它确实存在，失效就回退到默认分组。
+        # 所以这里校验它确实存在，失效就回退到默认生词本。
         if any(g.id == saved for g in self.wordbook.groups()):
             return saved
         return DEFAULT_GROUP_ID
 
     def _create_group(self):
-        name, ok = QInputDialog.getText(self, _("新建分组"), _("分组名称："))
-        if not ok or not (name or "").strip():
-            self._reload_groups()          # 取消：保持现状
+        # ★ 下拉只建生词本：词汇库不能随手新建，只能导入或转换属性。
+        choice = NewGroupDialog.prompt(
+            self, config=self._config, theme_manager=self._theme_manager,
+            kind=GROUP_KIND_VOCAB, allow_kind_change=False)
+        if choice is None:                 # 取消：保持现状
+            self._reload_groups()
             return
-        name = name.strip()
-        group = self.wordbook.add_group(name)
+        name, _kind = choice
+        group = self.wordbook.add_group(name, GROUP_KIND_VOCAB)
         if group is None:
-            QMessageBox.warning(self, _("新建分组"),
-                                _("分组「{}」已存在。").format(name))
+            QMessageBox.warning(self, _("新建生词本"),
+                                _("单词本「{}」已存在。").format(name))
             self._reload_groups()
             return
         self._config["wordbook_group_id"] = group.id
         self._config.save()
         self._reload_groups()
-        self._status_info.setText(_("已新建分组：{}").format(name))
+        self._status_info.setText(_("已新建生词本「{}」").format(name))
         self.wordbook_changed.emit()       # 已打开的生词本窗口同步刷新
 
     # ---------------------------------------------------------------- 生词
@@ -1882,18 +1965,20 @@ class MainWindow(QMainWindow):
             self._apply_star_icon()
         names = self.wordbook.groups_of(self._current_word)
         self._btn_star.setToolTip(
-            ((_("所属分组：{}\n").format("、".join(names))) if names else "")
-            + _("点 ★ 选择加入 / 移出哪些生词本分组"))
+            ((_("所属单词本：{}\n").format("、".join(names))) if names else "")
+            + _("点 ★ 选择加入 / 移出哪些生词本"))
 
     def _build_star_menu(self):
-        """点 ★ 时按需重建下拉：列出所有分组并勾选当前词所属分组。
-        勾选 / 取消即把当前词加入 / 移出对应分组；末尾可新建分组。"""
+        """点 ★ 时按需重建下拉：只列生词本属性的单词本并勾选当前词所属项。
+        词汇库是锁定的归档，不在这里显示；末尾可新建生词本。"""
         menu = self._star_menu
         menu.clear()
         word = self._current_word
         if not word:
             return
         for g in self.wordbook.groups():
+            if g.kind == GROUP_KIND_LIBRARY:
+                continue
             act = menu.addAction(_("{}（{}）").format(g.name, g.count))
             act.setCheckable(True)
             act.setChecked(self.wordbook.has(word, g.id))
@@ -1901,7 +1986,7 @@ class MainWindow(QMainWindow):
             act.triggered.connect(
                 lambda checked, gid=gid: self._on_star_group(gid, checked))
         menu.addSeparator()
-        new_act = menu.addAction(_("＋ 新建分组…"))
+        new_act = menu.addAction(_("＋ 新建生词本…"))
         new_act.triggered.connect(self._create_group)
 
     def _on_star_group(self, gid: int, checked: bool):
@@ -1909,8 +1994,15 @@ class MainWindow(QMainWindow):
         word = self._current_word
         if not word:
             return
+        if self.wordbook.is_library_group(gid):
+            return                      # 词汇库锁定，任何入口都不改动它
         gname = self.wordbook.group_name(gid) or _("生词本")
         if checked:
+            if self.wordbook.is_library_group(gid):
+                self._status_info.setText(
+                    _("「{}」是词汇库，已锁定，不能加入新词。").format(gname))
+                self._update_star()
+                return
             if self.wordbook.add(word, gid):
                 self._status_info.setText(
                     _("已加入「{}」：{}").format(gname, word))
@@ -1919,9 +2011,9 @@ class MainWindow(QMainWindow):
                     _("{} 已在「{}」中").format(word, gname))
         else:
             # 取消勾选最后一个分组 = 不再收藏这个词。数据层默认会把「没有
-            # 分组的词」兜底归回默认分组（生词本窗口的「从本分组移除」需要
+            # 分组的词」兜底归回默认生词本（生词本窗口的「从本分组移除」需要
             # 这个不变量），但在这里那样做会变成「刚取消收藏，词又自动出现在
-            # 默认分组里」。所以 ★ 下拉一律用 rehome=False 彻底删除。
+            # 默认生词本里」。所以 ★ 下拉一律用 rehome=False 彻底删除。
             last_group = len(self.wordbook.groups_of(word)) <= 1
             self.wordbook.remove_from_group(word, gid, rehome=False)
             self._status_info.setText(

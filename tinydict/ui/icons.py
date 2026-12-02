@@ -7,7 +7,7 @@
 
 from math import cos, pi, sin
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -374,6 +374,67 @@ def note_dot_icon(color: QColor, size: int = 32) -> QIcon:
         # 直径 0.6 * size；按钮按 10px 显示时是约 6px 的圆点
         painter.drawEllipse(QPointF(size / 2, size / 2),
                             size * 0.30, size * 0.30)
+    finally:
+        painter.end()
+    return QIcon(pm)
+
+
+def group_kind_icon(is_library: bool, color: QColor, size: int = 32) -> QIcon:
+    """单词本图标，跟 Android 版一致：本子自己的颜色圆底 + 白色书本。
+
+    - 生词本 → Material ``Icons.Default.Book``：单本书；
+    - 词汇库 → ``Icons.Default.LibraryBooks``：几本叠放的书（锁定归档）。
+
+    颜色是**这个本子自己的** BOOK_COLORS 色（不是「词汇库=金 / 生词本=灰」
+    这种按属性写死），因此词条详情的胶囊可以用同一个颜色，两端看着是同一本。
+    用 QPainter 图元而不是 emoji / 字体字符：📖 📚 在离屏渲染与部分字体下
+    会变成豆腐块，而且没法取本子的颜色。列表里按 16px 显示，32px 坐标系绘制。
+    """
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        # 圆形色块底（Android 的 CircleShape + Color(book.color)）。
+        m = max(1.0, size * 0.025)
+        painter.setBrush(QBrush(color))
+        painter.drawEllipse(QRectF(m, m, size - 2 * m, size - 2 * m))
+
+        white = QColor("#ffffff")
+        painter.setBrush(QBrush(white))
+        if is_library:
+            # LibraryBooks：三本错开的书，露出不同高度的书脊。
+            # 每本之间留 1px 底色缝隙，16px 下仍能数出「不止一本」。
+            gap = max(0.8, size * 0.028)
+            for x, y, w, h in (
+                (0.17, 0.34, 0.20, 0.39),
+                (0.31, 0.26, 0.20, 0.47),
+                (0.45, 0.19, 0.35, 0.55),
+            ):
+                painter.drawRoundedRect(
+                    QRectF(size * x, size * y, size * w, size * h),
+                    size * 0.025, size * 0.025)
+                # 书脊缝：下一本画之前用底色切一道，形成叠放层次
+                if x < 0.45:
+                    painter.setBrush(QBrush(color))
+                    painter.drawRect(QRectF(
+                        size * (x + w), size * y,
+                        gap, size * h))
+                    painter.setBrush(QBrush(white))
+        else:
+            # Book：单本立起来的书，封面圆角矩形 + 左侧书脊缝。
+            painter.drawRoundedRect(
+                QRectF(size * 0.25, size * 0.19, size * 0.53, size * 0.61),
+                size * 0.035, size * 0.035)
+            spine = QPen(color)
+            spine.setWidthF(max(1.0, size * 0.035))
+            painter.setPen(spine)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            sx = size * 0.36
+            painter.drawLine(QPointF(sx, size * 0.25),
+                             QPointF(sx, size * 0.74))
     finally:
         painter.end()
     return QIcon(pm)

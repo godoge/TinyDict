@@ -275,6 +275,10 @@ QTabBar::tab:selected{background:#fff;color:#1d4ed8;
 QFrame#entry_header{
     background:#fff;border-bottom:1px solid #e5e7eb;
 }
+/* 标题条第二行的词汇库胶囊：仍在分隔线之上，与标题条同色。写 transparent
+   会透出未上色的父容器浅灰底，在深色主题下变成一条突兀的白带（实测）。 */
+QFrame#entry_header_row{background:transparent;}
+QFrame#entry_lib_badges{background:#fff;}
 QLabel#entry_headword{
     color:#111827;font-size:20px;font-weight:600;padding:1px 2px;
 }
@@ -341,6 +345,8 @@ QTabBar::tab:selected{background:#1e1e1e;color:#93c5fd;
 QFrame#entry_header{
     background:#252526;border-bottom:1px solid #3f3f46;
 }
+QFrame#entry_header_row{background:transparent;}
+QFrame#entry_lib_badges{background:#252526;}
 QLabel#entry_headword{
     color:#e5e7eb;font-size:20px;font-weight:600;padding:1px 2px;
 }
@@ -464,7 +470,82 @@ def note_dot_color(mode: str) -> str:
     return star_color(mode)
 
 
+def group_kind_color(is_library: bool, mode: str) -> str:
+    """老库缺颜色时的兜底：词汇库金色、生词本中性灰。
+
+    正常数据每个本都有自己的 BOOK_COLORS 颜色；这里只在 color 列为空时
+    使用，避免图标出现黑色圆底。
+    """
+    return star_color(mode) if is_library else toolbutton_fg(mode)
+
+
+#: 词汇库胶囊超过 3 颗时折叠标签的颜色（Android LIBRARY_BADGE_OVERFLOW_COLOR）
+LIBRARY_BADGE_OVERFLOW_COLOR = "#8A909C"
+
+
+def library_badge_qss(color: str, mode: str, index: int | None = None) -> str:
+    """一颗词汇库胶囊的 QSS：背景取本子颜色，文字同色向黑/白微调。
+
+    颜色算法照搬 Android ``LibraryBadge``：浅色主题 13% 本子色 / 87% 白，
+    深色主题 22% 本子色 / 78% 深色画布，文字浅色往黑混 30%、深色往白混 24%。
+    这里把混合结果写成**实色**而不是 rgba：Qt 的 QLabel 用半透明背景 +
+    border-radius 画不出圆角（离屏截图实测），实色 + 1px 实色细边才有
+    真正的胶囊形。标题条背景是固定色，混合结果与 Android 的视觉一致。
+    折叠标签传中性灰即可，不冒充某本库。
+
+    ``index`` 用于生成动态属性选择器：Qt 只有把样式表挂在父容器上、
+    按对象名/属性匹配子控件时 border-radius 才会真正裁出圆角；直接
+    ``label.setStyleSheet()`` 在这种小 QLabel 上仍是直角（离屏实测）。
+    """
+    raw = str(color or LIBRARY_BADGE_OVERFLOW_COLOR).strip().lstrip("#")
+    if len(raw) != 6:
+        raw = LIBRARY_BADGE_OVERFLOW_COLOR.lstrip("#")
+    try:
+        base = tuple(int(raw[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        base = tuple(int(LIBRARY_BADGE_OVERFLOW_COLOR.lstrip("#")[i:i + 2], 16)
+                     for i in (0, 2, 4))
+    dark = mode == "dark"
+    alpha = 0.22 if dark else 0.13
+    canvas = (37, 37, 38) if dark else (255, 255, 255)
+    # 把本子色按 Android 的 alpha 混到标题条底色上，得到实色背景
+    bg = tuple(round(b + (c - b) * (1 - alpha))
+               for b, c in zip(base, canvas))
+    # 细边从背景往本子色偏 35%，只比背景略深/略亮，用来显出圆角
+    edge = tuple(round(b + (o - b) * 0.35) for b, o in zip(bg, base))
+    target = (255, 255, 255) if dark else (0, 0, 0)
+    amount = 0.24 if dark else 0.30
+    ink = tuple(round(b + (t - b) * amount)
+                for b, t in zip(base, target))
+    hx = lambda rgb: "#{:02x}{:02x}{:02x}".format(*rgb)
+    selector = "QLabel#entry_lib_badge"
+    if index is not None:
+        selector += f'[badgeIndex="{index}"]'
+    return (
+        f"{selector}{{"
+        f"background:{hx(bg)};"
+        f"border:1px solid {hx(edge)};"
+        f"color:{hx(ink)};"
+        # 标签高约 17px，圆角取半高 8px 才是全圆角胶囊；11px 超过半高
+        # 反而让 Qt 把整条顶边画成边框，视觉上又变回直角（离屏实测）。
+        "border-radius:8px;padding:2px 9px;font-size:11px;}"
+    )
+
+
 _WB_QSS_LIGHT = """
+/* 对话框自身也要上色：分组标题 / 底部按钮不在 splitter 里，只给子控件
+   上色会让深色主题下的标题变成「浅色字压在系统浅灰底」而看不见。 */
+QDialog{background:#fff;color:#111827;}
+/* 左栏「生词本 / 词汇库」tab：两种属性的列表分家 */
+QTabBar#wb_mode_tabs{background:transparent;}
+QTabBar#wb_mode_tabs::tab{
+    padding:6px 10px;min-width:76px;font-size:13px;
+    background:#f3f4f6;color:#4b5563;border:1px solid #e5e7eb;
+    border-bottom:none;border-top-left-radius:6px;border-top-right-radius:6px;
+}
+QTabBar#wb_mode_tabs::tab:selected{
+    background:#fff;color:#1d4ed8;border-bottom:2px solid #2563eb;
+}
 QListWidget#wb_group_list{
     border:1px solid #e5e7eb;border-radius:6px;background:#fff;font-size:14px;
     outline:0;
@@ -504,6 +585,16 @@ QPushButton{padding:4px 10px;font-size:13px;}
 """
 
 _WB_QSS_DARK = """
+QDialog{background:#2d2d30;color:#e5e7eb;}
+QTabBar#wb_mode_tabs{background:transparent;}
+QTabBar#wb_mode_tabs::tab{
+    padding:6px 10px;min-width:76px;font-size:13px;
+    background:#2d2d30;color:#9ca3af;border:1px solid #374151;
+    border-bottom:none;border-top-left-radius:6px;border-top-right-radius:6px;
+}
+QTabBar#wb_mode_tabs::tab:selected{
+    background:#252526;color:#93c5fd;border-bottom:2px solid #60a5fa;
+}
 QListWidget#wb_group_list{
     border:1px solid #374151;border-radius:6px;background:#2d2d30;font-size:14px;
     outline:0;color:#d4d4d4;
@@ -537,7 +628,13 @@ QListWidget#history_list{
 QListWidget#history_list::item{padding:5px 10px;}
 QListWidget#history_list::item:selected{background:#1f4e79;color:#fff;}
 QLabel#history_count{color:#9ca3af;font-size:12px;padding:0 2px 2px 2px;}
-QPushButton{padding:4px 10px;font-size:13px;}
+QPushButton{
+    padding:4px 10px;font-size:13px;
+    background:#3a3a3d;color:#e5e7eb;
+    border:1px solid #52525b;border-radius:4px;
+}
+QPushButton:hover{background:#46464a;}
+QPushButton:disabled{background:#323235;color:#71717a;border-color:#3f3f46;}
 """
 
 

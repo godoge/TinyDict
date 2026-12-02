@@ -10,13 +10,14 @@ import shutil
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject, Qt, Signal  # noqa: E402
 from PySide6.QtGui import QColor, QFontMetrics, QIcon  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
-    QApplication, QCheckBox, QSizePolicy, QToolButton, QHBoxLayout,
+    QApplication, QCheckBox, QLabel, QSizePolicy, QToolButton, QHBoxLayout,
 )
 
 from tinydict import i18n  # noqa: E402
@@ -97,11 +98,18 @@ class StubService(QObject):
 
 
 class StubWordbook:
+    def __init__(self):
+        # 词条详情的词汇库胶囊按当前词取收录情况
+        self.library_groups = {}
+
+    def groups_of_word(self, word, kind=""):
+        return self.library_groups.get(word, [])
+
     def groups(self):
         return []
 
     def group_name(self, gid):
-        return "默认分组"
+        return "默认生词本"
 
     def has(self, w, g=None):
         return False
@@ -184,7 +192,7 @@ class EntryHeaderTests(unittest.TestCase):
 
     def test_词汇工具栏收进词形右侧的圆角胶囊(self):
         """标题条单行：词形在左，★ | 分隔线 | ● + 显示笔记收在右侧胶囊里。"""
-        outer = self.win._entry_header.layout()
+        outer = self.win._entry_header_row.layout()
         self.assertIsInstance(outer, QHBoxLayout)
         tools = self.win._entry_tools_layout
         hw = self.win._entry_headword
@@ -258,6 +266,100 @@ class EntryHeaderTests(unittest.TestCase):
         self.assertEqual(self.win._entry_headword.text(), "Apple")
         self.assertTrue(self.win._tabs.isVisible())
         self.assertTrue(self.win._btn_star.isVisible())
+
+    def test_词汇库胶囊按词显示且取本子颜色(self):
+        bar = self.win._library_badge_bar
+        self.assertFalse(bar.isVisibleTo(self.win))
+        self.win.do_lookup("Apple")
+        self.app.processEvents()
+        self.assertFalse(bar.isVisibleTo(self.win))   # 未收录：整行不渲染
+
+        stub = self.win.wordbook
+        stub.library_groups["Apple"] = [
+            SimpleNamespace(name="常用词", color="#FF9500", kind="library")]
+        self.win._refresh_library_badges()
+        self.app.processEvents()
+        self.assertTrue(bar.isVisibleTo(self.win))
+        labels = bar.findChildren(QLabel, "entry_lib_badge")
+        self.assertEqual([lab.text() for lab in labels], ["常用词"])
+        # 背景是 13% 橙色混白后的实色（Qt 半透明背景画不出圆角）
+        self.assertIn("background:#fff1de", bar.styleSheet())
+        self.assertIn("收录于词汇库：常用词", labels[0].toolTip())
+
+        # 切到没收录的词：整行隐藏，不留空白条
+        self.win.do_lookup("Banana")
+        self.app.processEvents()
+        self.assertFalse(bar.isVisibleTo(self.win))
+        self.assertEqual(bar.findChildren(QLabel, "entry_lib_badge"), [])
+
+    def test_词汇库胶囊在分隔线之上且不属于词典内容(self):
+        """胶囊行是标题条第二行；词典 WebView 从标题条底部分隔线下方开始。"""
+        header = self.win._entry_header
+        bar = self.win._library_badge_bar
+        view = self.win._view
+        self.win.do_lookup("Apple")
+        self.app.processEvents()
+        self.win.wordbook.library_groups["Apple"] = [
+            SimpleNamespace(name="常用词", color="#FF9500", kind="library")]
+        self.win._refresh_library_badges()
+        self.app.processEvents()
+
+        self.assertIs(bar.parentWidget(), header)
+        self.assertTrue(bar.isVisibleTo(self.win))
+        self.assertGreaterEqual(bar.y(), 0)
+        self.assertLessEqual(bar.y() + bar.height(), header.height())
+        # 胶囊紧贴标题条底部；词典内容从同一条分隔线下开始，不混在一起
+        self.assertLessEqual(abs(header.y() + header.height() - view.y()), 2)
+
+        # 行首不再摆「词汇库」提示；语义只放在胶囊 tooltip 里
+        self.assertIsNone(bar.findChild(QLabel, "entry_lib_badge_caption"))
+        self.assertIn("常用词", bar.findChildren(
+            QLabel, "entry_lib_badge")[0].toolTip())
+        # 胶囊本身是胶囊形：QSS 给圆角 + 实色细边，否则 QLabel 画成直角
+        qss = theme.library_badge_qss("#FF9500", "light")
+        self.assertIn("border-radius:8px", qss)
+        self.assertIn("background:#fff1de", qss)
+        self.assertIn("border:1px solid #ffd190", qss)
+
+    def test_超过三颗词汇库折叠成灰色胶囊(self):
+        bar = self.win._library_badge_bar
+        self.win.do_lookup("Apple")
+        self.app.processEvents()
+        self.win.wordbook.library_groups["Apple"] = [
+            SimpleNamespace(name=n, color=c, kind="library")
+            for n, c in (("蓝本", "#2E5BFF"), ("橙本", "#FF9500"),
+                         ("绿本", "#34C759"), ("红本", "#FF3B30"),
+                         ("紫本", "#AF52DE"))
+        ]
+        self.win._refresh_library_badges()
+        self.app.processEvents()
+        labels = bar.findChildren(QLabel, "entry_lib_badge")
+        self.assertEqual([lab.text() for lab in labels],
+                         ["蓝本", "橙本", "绿本", "等 5 个"])
+        # 折叠标签是中性灰，不冒充任何一本库的颜色
+        self.assertIn("background:#f0f1f2", bar.styleSheet())
+        self.assertIn("蓝本、橙本、绿本、红本、紫本", labels[3].toolTip())
+
+    def test_换肤后胶囊背景透明度跟着变(self):
+        bar = self.win._library_badge_bar
+        self.cfg["theme"] = "light"
+        self.win.do_lookup("Apple")
+        self.app.processEvents()
+        self.win.wordbook.library_groups["Apple"] = [
+            SimpleNamespace(name="橙本", color="#FF9500", kind="library")]
+        self.win._refresh_library_badges()
+        light = bar.styleSheet()
+        self.assertIn("background:#fff1de", light)   # 13% 橙 + 87% 白
+
+        self.cfg["theme"] = "dark"
+        self.win._refresh_nav_icons()
+        dark = bar.styleSheet()
+        self.assertIn("background:#553e1e", dark)    # 22% 橙 + 78% 深底
+        self.assertNotEqual(light, dark)
+        # 深色往白混字色，浅色往黑混，保证亮色库名也读得清
+        light_ink = light.split("color:", 1)[1].split(";", 1)[0]
+        dark_ink = dark.split("color:", 1)[1].split(";", 1)[0]
+        self.assertNotEqual(light_ink, dark_ink)
 
     def test_有笔记圆点跟随词条_草稿即时显示且不动checked(self):
         """圆点只做标识：checked 仍完全由用户控制面板显隐。"""
@@ -337,6 +439,8 @@ class EntryHeaderTests(unittest.TestCase):
             css = theme.app_qss(mode)
             for selector in (
                 "QFrame#entry_header",
+                "QFrame#entry_header_row",
+                "QFrame#entry_lib_badges",
                 "QLabel#entry_headword",
                 "QFrame#entry_tools",
                 "QFrame#entry_tool_sep",
@@ -530,6 +634,10 @@ class EntryHeaderTests(unittest.TestCase):
         ]
         self.win.do_lookup("Apple")
         record("收录单词典")
+        self.win.wordbook.library_groups["Apple"] = [
+            SimpleNamespace(name="常用词", color="#FF9500", kind="library")]
+        self.win._refresh_library_badges()
+        record("带词汇库胶囊")
         self.svc.hits = [
             EntryResult(word="Apple", dict_id=1, dict_name="D1",
                         encoding="utf-8", definition=b"<b>apple</b>"),

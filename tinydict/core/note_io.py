@@ -152,7 +152,7 @@ def _wordbook_row(rec: Dict, groups: Sequence[str], added_at: str):
 
 def dump_wordbook_json(notes: Sequence, exported_at: str = "",
                        groups_by_word: Dict[str, List[str]] = None,
-                       default_group: str = "默认分组",
+                       default_group: str = "默认生词本",
                        added_at: str = "") -> str:
     """导出成手机版现有生词本备份（type/version/列顺序都保持 v1 不变）。
 
@@ -179,7 +179,7 @@ def dump_wordbook_json(notes: Sequence, exported_at: str = "",
 
 def dump_wordbook_csv(notes: Sequence,
                       groups_by_word: Dict[str, List[str]] = None,
-                      default_group: str = "默认分组",
+                      default_group: str = "默认生词本",
                       added_at: str = "") -> str:
     """同上，CSV 版：前三列与手机版一致，后面追加笔记列。"""
     groups_by_word = groups_by_word or {}

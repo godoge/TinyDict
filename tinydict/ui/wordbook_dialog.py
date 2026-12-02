@@ -1,33 +1,37 @@
-"""生词本窗口：分组管理 + 生词列表（加入分组 / 移除 / 删除 / 双击查词）。
+"""生词本窗口：生词本 / 词汇库两个 tab + 单词本管理 + 生词列表。
 
-左侧是分组栏（全部 / 各分组，可新建、重命名、删除、排序），
-右侧是当前分组的生词列表（顶部可输入片段即时搜索；可多选后批量加入
-其它分组或从本分组移除）。搜索范围就是左侧选中的分组，想搜整个生词本
-先切到「全部」——这样底部的「从本分组移除 / 清空」等批量操作的作用范围
-始终和列表一致，不会出现「列表是全局结果、按钮却只作用于当前分组」的错位。
-分组为标签式多归属：一个生词可以同时出现在多个分组里。
+左栏顶部用 tab 区分「生词本」与「词汇库」：每个 tab 只列出对应属性的
+单词本（含「全部」虚拟项），顶部搜索与右侧词表也跟着过滤，不会把词汇库
+的词混进生词本视图。单词本为标签式多归属：一个生词可以同时出现在多个里。
 
-没有「未分组」：每个生词至少属于一个分组。把词移出最后一个分组、
-删除分组或清空分组时，它会自动归入「默认分组」，不会变成无归属。
+右键菜单接管新建 / 重命名 / 删除 / 切换属性 / 排序：生词本 tab 只能新建
+生词本；词汇库不能右键新建，只能导入备份或把生词本切换为词汇库得到。
+
+没有「未分组」：每个生词至少属于一个分组。把词移出最后一个分组时，
+它会自动归入「默认生词本」；删除单词本则直接删掉其中的词，不再兜底归入。
 """
 
 import os
 from datetime import datetime
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton,
-    QSplitter, QVBoxLayout, QWidget,
+    QSplitter, QTabBar, QVBoxLayout, QWidget,
 )
 
 from ..core import wordbook_io as _io
 from ..core.wordbook import (
-    ALL_GROUPS, DEFAULT_GROUP_ID, WordBook,
+    ALL_GROUPS, DEFAULT_GROUP_ID, GROUP_KIND_LIBRARY, GROUP_KIND_VOCAB,
+    WordBook,
 )
 from ..i18n import _
+from . import icons as _icons
 from . import theme as _theme
 from .export_dialog import ExportOptionsDialog
+from .group_dialog import NewGroupDialog
 
 #: 导入的文件类型过滤器。
 _IMPORT_FILTER = ("生词文件 (*.txt *.csv *.json);;CSV 表格 (*.csv);;"
@@ -43,11 +47,18 @@ def _export_filter(ext: str) -> str:
     if ext == "txt":
         return _("纯文本（每行一个词） (*.txt)")
     if ext == "json":
-        return _("JSON 完整备份（含分组结构） (*.json)")
-    return _("CSV 表格（含分组与各分组收藏时间） (*.csv)")
+        return _("JSON 完整备份（含单词本结构） (*.json)")
+    return _("CSV 表格（含单词本与各单词本收藏时间） (*.csv)")
 
 #: 分组项的「名称」（不带计数后缀）存在 UserRole+1，便于跨语言正确取分组名。
 _NAME_ROLE = Qt.ItemDataRole.UserRole + 1
+#: 分组属性（vocab / library）存在 UserRole+2，换肤时据此重画图标。
+_KIND_ROLE = Qt.ItemDataRole.UserRole + 2
+#: 单词本自己的颜色（BOOK_COLORS 之一）存在 UserRole+3，图标与胶囊同色。
+_COLOR_ROLE = Qt.ItemDataRole.UserRole + 3
+#: 左栏 tab 下标：生词本 / 词汇库。属性决定显示哪个列表。
+_TAB_VOCAB = 0
+_TAB_LIBRARY = 1
 
 
 class WordbookDialog(QDialog):
@@ -64,7 +75,7 @@ class WordbookDialog(QDialog):
         self._current_group = ALL_GROUPS
         self._note = ""           # 操作反馈（显示在计数行末尾，切换分组时清空）
 
-        self.setWindowTitle(_("生词本"))
+        self.setWindowTitle(_("单词本"))
         self.resize(780, 540)
         self._apply_qss()
 
@@ -75,16 +86,67 @@ class WordbookDialog(QDialog):
         if self._theme_manager is not None:
             self._theme_manager.theme_changed.connect(self._apply_qss)
 
+    def _current_mode(self) -> str:
+        if self._theme_manager is not None:
+            return self._theme_manager.mode
+        if self._config is not None:
+            return _theme.resolve_theme(str(self._config["theme"]))
+        return "light"
+
+    def _current_kind(self) -> str:
+        """当前 tab 对应的单词本属性。"""
+        return (GROUP_KIND_LIBRARY
+                if self._mode_tabs.currentIndex() == _TAB_LIBRARY
+                else GROUP_KIND_VOCAB)
+
+    def _set_mode(self, kind: str) -> bool:
+        """切到属性对应的 tab，返回是否真的切换了。
+
+        屏蔽信号：打开窗口定位到某分组、或切换分组属性时要保留当前分组，
+        只有用户自己点 tab 才走 _on_mode_changed 重置到「全部」。
+        """
+        idx = _TAB_LIBRARY if kind == GROUP_KIND_LIBRARY else _TAB_VOCAB
+        if self._mode_tabs.currentIndex() == idx:
+            return False
+        self._mode_tabs.blockSignals(True)
+        self._mode_tabs.setCurrentIndex(idx)
+        self._mode_tabs.blockSignals(False)
+        return True
+
+    def _on_mode_changed(self, index):  # noqa: ARG002
+        """用户切 tab：默认看「全部」，并清掉上一个 tab 的搜索词。"""
+        self._current_group = ALL_GROUPS
+        self._note = ""
+        self._search.blockSignals(True)
+        self._search.clear()
+        self._search.blockSignals(False)
+        self.refresh()
+
     def _apply_qss(self, mode=None):
-        """根据当前主题设置生词本对话框的 QSS。"""
-        if mode is None:
-            if self._theme_manager is not None:
-                mode = self._theme_manager.mode
-            elif self._config is not None:
-                mode = _theme.resolve_theme(str(self._config["theme"]))
-            else:
-                mode = "light"
+        """根据当前主题设置生词本对话框的 QSS 与分组图标。"""
+        mode = mode or self._current_mode()
         self.setStyleSheet(_theme.wb_qss(mode))
+        # __init__ 里先套 QSS 再建界面；此时还没有列表可刷新。
+        if hasattr(self, "_group_list"):
+            self._refresh_group_icons(mode)
+
+    def _refresh_group_icons(self, mode=None):
+        """重画左栏图标：本子自己的颜色圆底 + 白色书本（跟 Android 一致）。"""
+        mode = mode or self._current_mode()
+        for i in range(self._group_list.count()):
+            item = self._group_list.item(i)
+            kind = item.data(_KIND_ROLE) or ""
+            if not kind:
+                continue
+            is_library = kind == GROUP_KIND_LIBRARY
+            # 老库没有颜色时退回按属性给色，不出现黑色圆底
+            hex_color = (item.data(_COLOR_ROLE)
+                         or _theme.group_kind_color(is_library, mode))
+            item.setIcon(_icons.group_kind_icon(
+                is_library, QColor(hex_color), size=16))
+            item.setToolTip(_(
+                "词汇库：已锁定，不能加入或移出单词")
+                if is_library else _("生词本：可自由增删单词"))
 
     # ------------------------------------------------------------------ 界面
     def _build_ui(self):
@@ -94,12 +156,26 @@ class WordbookDialog(QDialog):
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        # ---- 左：分组栏
+        # ---- 左：生词本 / 词汇库 tab + 单词本栏
         left = QWidget()
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         lv.setSpacing(6)
-        lv.addWidget(QLabel(_("分组"), objectName="wb_title"))
+        # 两种属性分开显示：词汇库是锁定的归档，不该和日常生词本混在一列。
+        # 用 QTabBar 而不是 QTabWidget，列表控件复用同一个，切换时重填即可。
+        self._mode_tabs = QTabBar(objectName="wb_mode_tabs")
+        self._mode_tabs.addTab(_("生词本"))
+        self._mode_tabs.addTab(_("词汇库"))
+        self._mode_tabs.setCurrentIndex(_TAB_VOCAB)
+        self._mode_tabs.currentChanged.connect(self._on_mode_changed)
+        lv.addWidget(self._mode_tabs)
+
+        hint = QLabel(_("单词本（右键管理）"), objectName="wb_title")
+        hint.setToolTip(_(
+            "在单词本上点鼠标右键：新建 / 重命名 / 删除 / 切换属性 / 上移下移。"
+            "生词本可右键新建生词本；词汇库不能右键新建，"
+            "请导入备份或把生词本切换为词汇库。"))
+        lv.addWidget(hint)
 
         self._group_list = QListWidget(objectName="wb_group_list")
         self._group_list.currentItemChanged.connect(self._on_group_changed)
@@ -107,27 +183,8 @@ class WordbookDialog(QDialog):
             Qt.ContextMenuPolicy.CustomContextMenu)
         self._group_list.customContextMenuRequested.connect(self._group_menu)
         lv.addWidget(self._group_list, stretch=1)
-
-        row1 = QHBoxLayout()
-        self._btn_new = QPushButton(_("新建"))
-        self._btn_new.clicked.connect(self._new_group)
-        row1.addWidget(self._btn_new)
-        self._btn_rename = QPushButton(_("重命名"))
-        self._btn_rename.clicked.connect(self._rename_group)
-        row1.addWidget(self._btn_rename)
-        self._btn_del = QPushButton(_("删除"))
-        self._btn_del.clicked.connect(self._delete_group)
-        row1.addWidget(self._btn_del)
-        lv.addLayout(row1)
-
-        row2 = QHBoxLayout()
-        self._btn_up = QPushButton(_("上移"))
-        self._btn_up.clicked.connect(lambda: self._move_group(-1))
-        row2.addWidget(self._btn_up)
-        self._btn_down = QPushButton(_("下移"))
-        self._btn_down.clicked.connect(lambda: self._move_group(1))
-        row2.addWidget(self._btn_down)
-        lv.addLayout(row2)
+        # 分组栏不再摆一排按钮：新建 / 重命名 / 删除 / 属性切换 / 排序
+        # 全部收进右键菜单，左栏只留干净的列表。菜单构造见 _build_group_menu。
 
         splitter.addWidget(left)
 
@@ -138,7 +195,7 @@ class WordbookDialog(QDialog):
         rv.setSpacing(6)
 
         self._search = QLineEdit(objectName="wb_search")
-        self._search.setPlaceholderText(_("搜索当前分组的生词…"))
+        self._search.setPlaceholderText(_("搜索当前单词本的生词…"))
         self._search.setClearButtonEnabled(True)
         self._search.setToolTip(_(
             "只显示包含这段文字的生词（不区分大小写）。"
@@ -166,23 +223,12 @@ class WordbookDialog(QDialog):
         layout.addWidget(splitter, stretch=1)
 
         # ---- 底部操作
+        # 「加入到生词本 / 从本单词本移除」已收进词表右键菜单：它们的作用对象
+        # 是列表里选中的词，放在底部按钮区会让菜单弹在错误的位置、层级也
+        # 不对（用户要先在列表里选词，再去底部找按钮）。
+        # 「彻底删除 / 清空本分组」整组移除：想去掉词用「从本单词本移除」，
+        # 想删掉整组用分组右键菜单的「删除单词本」，不必再占一排危险按钮。
         btns = QHBoxLayout()
-        self._btn_add_to = QPushButton(_("加入到分组 ▸"))
-        self._btn_add_to.setToolTip(_(
-            "把选中的生词加入其它分组（保留原有分组归属）"))
-        self._btn_add_to.clicked.connect(self._add_to_group)
-        btns.addWidget(self._btn_add_to)
-        self._btn_remove_from = QPushButton(_("从本分组移除"))
-        self._btn_remove_from.setToolTip(_(
-            "把选中的生词移出当前分组；只属于本分组的词会自动归入「默认分组」"))
-        self._btn_remove_from.clicked.connect(self._remove_from_group)
-        btns.addWidget(self._btn_remove_from)
-        self._btn_delete = QPushButton(_("彻底删除"))
-        self._btn_delete.clicked.connect(self._delete_words)
-        btns.addWidget(self._btn_delete)
-        self._btn_clear = QPushButton(_("清空本分组"))
-        self._btn_clear.clicked.connect(self._clear_group)
-        btns.addWidget(self._btn_clear)
         # 导入 / 导出是「文件级」操作，和左边的增删分开、靠右放
         btns.addStretch(1)
         self._btn_import = QPushButton(_("导入…"))
@@ -205,13 +251,19 @@ class WordbookDialog(QDialog):
         stats = self._wordbook.stats()
         counts = stats["groups"]
 
+        kind = self._current_kind()
+        # 「全部」只统计当前 tab 的属性，否则生词本 tab 会把词汇库词算进去
+        tab_all = len(self._wordbook.words(ALL_GROUPS, kind=kind))
         self._group_list.blockSignals(True)
         self._group_list.clear()
         self._add_group_item(
-            _("全部（{}）").format(stats['all']), ALL_GROUPS, _("全部"))
+            _("全部（{}）").format(tab_all), ALL_GROUPS, _("全部"))
         for g in self._wordbook.groups():
+            if g.kind != kind:              # 另一个 tab 的单词本不混进来
+                continue
             self._add_group_item(
-                f"{g.name}（{counts.get(g.id, 0)}）", g.id, g.name)
+                f"{g.name}（{counts.get(g.id, 0)}）", g.id, g.name, g.kind,
+                g.color)
         # 分组可能已经不存在（例如配置里还留着被删掉的分组 id）：
         # 这时必须回退到「全部」，否则会出现「左栏高亮『全部（N）』、
         # 右侧却按失效 id 查词而一片空白」，要手点一下分组才恢复。
@@ -222,8 +274,8 @@ class WordbookDialog(QDialog):
         self._group_list.setCurrentRow(max(row, 0))
         self._group_list.blockSignals(False)
 
+        self._refresh_group_icons()
         self._refresh_words()
-        self._update_group_buttons()
 
     def refresh_if_visible(self):
         if self.isVisible():
@@ -238,11 +290,17 @@ class WordbookDialog(QDialog):
         self._search.blockSignals(True)
         self._search.clear()
         self._search.blockSignals(False)
+        if group_id > 0:
+            # 顶栏选中了词汇库时自动落到词汇库 tab；屏蔽信号以免重置分组。
+            kind = self._wordbook.group_kind(group_id)
+            if kind:
+                self._set_mode(kind)
         self._current_group = group_id
         self._note = ""
         self.refresh()
 
-    def _add_group_item(self, text: str, group_id: int, name: str = ""):
+    def _add_group_item(self, text: str, group_id: int, name: str = "",
+                        kind: str = "", color: str = ""):
         item = QListWidgetItem(text)
         item.setData(Qt.ItemDataRole.UserRole, group_id)
         item.setData(_NAME_ROLE, name)
@@ -251,6 +309,9 @@ class WordbookDialog(QDialog):
             font.setBold(True)
             item.setFont(font)
             item.setForeground(Qt.GlobalColor.darkGray)
+        else:
+            item.setData(_KIND_ROLE, kind or GROUP_KIND_VOCAB)
+            item.setData(_COLOR_ROLE, color)
         self._group_list.addItem(item)
 
     def _row_of_group(self, group_id: int) -> int:
@@ -262,7 +323,15 @@ class WordbookDialog(QDialog):
 
     def _refresh_words(self):
         keyword = self._search.text().strip()
-        words = self._wordbook.words(self._current_group, keyword=keyword)
+        kind = self._current_kind()
+        if self._current_group == ALL_GROUPS:
+            # 当前 tab 的「全部」：只列这个属性下的词，跨 tab 的词不串台
+            words = self._wordbook.words(ALL_GROUPS, keyword=keyword, kind=kind)
+            total = len(self._wordbook.words(ALL_GROUPS, kind=kind))
+        else:
+            words = self._wordbook.words(self._current_group, keyword=keyword)
+            total = self._wordbook.stats()["groups"].get(
+                self._current_group, 0)
         self._word_list.clear()
         for word, added_at in words:
             item = QListWidgetItem(
@@ -270,34 +339,18 @@ class WordbookDialog(QDialog):
             item.setData(Qt.ItemDataRole.UserRole, word)
             self._word_list.addItem(item)
 
-        # 搜索时给出「匹配 N 个 / 共 M 个」，否则保持原来的计数文案。
-        stats = self._wordbook.stats()
-        total = (stats["all"] if self._current_group == ALL_GROUPS
-                 else stats["groups"].get(self._current_group, 0))
         if keyword:
             text = _("「{}」匹配 {} 个（共 {} 个） · 双击查词").format(
                 self._current_group_name(), len(words), total)
+        elif kind == GROUP_KIND_LIBRARY:
+            text = _("「{}」共 {} 个词汇 · 双击查词").format(
+                self._current_group_name(), total)
         else:
             text = _("「{}」共 {} 个生词 · 双击查词").format(
                 self._current_group_name(), total)
         if self._note:
             text += f" · {self._note}"
         self._count_label.setText(text)
-
-        is_real_group = self._current_group > 0
-        self._btn_remove_from.setEnabled(is_real_group)
-        # 批量操作只针对列表里选中的词，搜索时列表是过滤后的子集，语义一致。
-        self._btn_add_to.setEnabled(bool(words))
-        self._btn_delete.setEnabled(bool(words))
-        self._btn_clear.setText(
-            _("清空生词本") if self._current_group == ALL_GROUPS
-            else _("清空本分组"))
-        # 清空是「整组/整本」级别的操作，和搜索结果无关；搜索时把范围写进
-        # tooltip，避免用户误以为只删掉筛出来的这几条。
-        self._btn_clear.setToolTip(
-            _("清空的是整个「{}」，不受上方搜索影响。").format(
-                self._current_group_name())
-            if keyword else "")
 
     def _current_group_name(self) -> str:
         """当前分组的名称（不带计数后缀），跨语言安全。
@@ -310,14 +363,20 @@ class WordbookDialog(QDialog):
             return ""
         return item.data(_NAME_ROLE) or ""
 
-    def _update_group_buttons(self):
+    def _toggle_group_kind(self):
         gid = self._current_group
-        real = gid > 0
-        self._btn_rename.setEnabled(real)
-        self._btn_up.setEnabled(real)
-        self._btn_down.setEnabled(real)
-        # 默认分组不可删除（保证 ★ 始终有可加入的分组），但可重命名
-        self._btn_del.setEnabled(real and gid != DEFAULT_GROUP_ID)
+        if gid <= 0:
+            return
+        to_library = not self._wordbook.is_library_group(gid)
+        target = (GROUP_KIND_LIBRARY if to_library else GROUP_KIND_VOCAB)
+        self._wordbook.set_group_kind(gid, target)
+        name = self._current_group_name()
+        self._note = (_("已把「{}」设为词汇库").format(name) if to_library
+                      else _("已把「{}」设为生词本").format(name))
+        # 切换后这个单词本会移到另一个 tab，跟着过去并保持它选中。
+        self._set_mode(target)
+        self.refresh()
+        self.groupsChanged.emit()
 
     # ------------------------------------------------------------------ 分组
     def _on_group_changed(self, current, previous):  # noqa: ARG002
@@ -329,21 +388,21 @@ class WordbookDialog(QDialog):
         self._current_group = gid
         self._note = ""
         self._refresh_words()
-        self._update_group_buttons()
 
     def _new_group(self):
-        name, ok = QInputDialog.getText(
-            self, _("新建分组"), _("分组名称："))
-        if not ok:
+        if self._current_kind() != GROUP_KIND_VOCAB:
+            return                      # 词汇库 tab 的新建项是禁用的，兜底
+        choice = NewGroupDialog.prompt(
+            self, config=self._config, theme_manager=self._theme_manager,
+            kind=GROUP_KIND_VOCAB, allow_kind_change=False)
+        if choice is None:
             return
-        name = (name or "").strip()
-        if not name:
-            return
-        if self._wordbook.add_group(name) is None:
+        name, _kind = choice
+        if self._wordbook.add_group(name, GROUP_KIND_VOCAB) is None:
             QMessageBox.warning(
-                self, _("新建分组"), _("分组「{}」已存在。").format(name))
+                self, _("新建生词本"), _("单词本「{}」已存在。").format(name))
             return
-        self._note = _("已新建分组「{}」").format(name)
+        self._note = _("已新建生词本「{}」").format(name)
         self.refresh()
         self.groupsChanged.emit()
 
@@ -353,7 +412,7 @@ class WordbookDialog(QDialog):
             return
         old = self._wordbook.group_name(gid)
         name, ok = QInputDialog.getText(
-            self, _("重命名分组"), _("分组名称："), text=old)
+            self, _("重命名单词本"), _("单词本名称："), text=old)
         if not ok:
             return
         name = (name or "").strip()
@@ -361,7 +420,7 @@ class WordbookDialog(QDialog):
             return
         if not self._wordbook.rename_group(gid, name):
             QMessageBox.warning(
-                self, _("重命名分组"), _("分组「{}」已存在。").format(name))
+                self, _("重命名单词本"), _("单词本「{}」已存在。").format(name))
             return
         self._note = _("已重命名为「{}」").format(name)
         self.refresh()
@@ -373,34 +432,23 @@ class WordbookDialog(QDialog):
             return
         if gid == DEFAULT_GROUP_ID:
             QMessageBox.information(
-                self, _("删除分组"),
-                _("「默认分组」不可删除（可重命名）。\n"
-                  "它是点 ★ 时的兜底分组，删除后新收藏的生词将无处可放。"))
+                self, _("删除单词本"),
+                _("「默认生词本」不可删除（可重命名）。\n"
+                  "它是点 ★ 时的兜底单词本，删除后新收藏的生词将无处可放。"))
             return
         name = self._wordbook.group_name(gid)
-        box = QMessageBox(self)
-        box.setWindowTitle(_("删除分组"))
-        box.setText(_("确定删除分组「{}」？").format(name))
-        box.setInformativeText(_(
-            "「仅删除分组」：分组内的生词继续保留在生词本中"
-            "（只属于本分组的词会自动归入「默认分组」）。\n"
-            "「同时删除生词」：这些生词将从生词本彻底移除"
-            "（包括它们在其它分组中的记录）。"))
-        btn_keep = box.addButton(_("仅删除分组"),
-                                QMessageBox.ButtonRole.AcceptRole)
-        btn_all = box.addButton(_("同时删除生词"),
-                                QMessageBox.ButtonRole.DestructiveRole)
-        box.addButton(_("取消"), QMessageBox.ButtonRole.RejectRole)
-        box.exec()
-        clicked = box.clickedButton()
-        if clicked is btn_keep:
-            n = self._wordbook.remove_group(gid, with_words=False)
-            self._note = _("已删除分组「{}」（{} 个生词保留）").format(name, n)
-        elif clicked is btn_all:
-            n = self._wordbook.remove_group(gid, with_words=True)
-            self._note = _("已删除分组「{}」及其中的 {} 个生词").format(name, n)
-        else:
+        btn = QMessageBox.question(
+            self, _("删除单词本"),
+            _("确定删除单词本「{}」？\n"
+              "只属于本单词本的词会被直接删除，不可恢复；"
+              "同时属于其它单词本的词会保留其它归属。").format(name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if btn != QMessageBox.StandardButton.Yes:
             return
+        n = self._wordbook.remove_group(gid, with_words=True)
+        self._note = _("已删除单词本「{}」及其中的 {} 个单词").format(name, n)
         self._current_group = ALL_GROUPS
         self.refresh()
         self.groupsChanged.emit()
@@ -410,41 +458,88 @@ class WordbookDialog(QDialog):
         gid = self._current_group
         if gid <= 0:
             return
-        ids = [g.id for g in self._wordbook.groups()]
-        pos = ids.index(gid) if gid in ids else -1
-        if pos < 0:
+        groups = self._wordbook.groups()
+        kind = self._current_kind()
+        # 只在本 tab 可见的单词本之间换位置，另一个 tab 的顺序保持原样。
+        visible = [g.id for g in groups if g.kind == kind]
+        if gid not in visible:
             return
+        pos = visible.index(gid)
         target = pos + delta
-        if not (0 <= target < len(ids)):
+        if not (0 <= target < len(visible)):
             return
-        ids[pos], ids[target] = ids[target], ids[pos]
+        visible[pos], visible[target] = visible[target], visible[pos]
+        it = iter(visible)
+        ids = [next(it) if g.kind == kind else g.id for g in groups]
         self._wordbook.reorder_groups(ids)
         self.refresh()
         self.groupsChanged.emit()
 
-    def _group_menu(self, pos):
+    def _build_group_menu(self, on_item: bool):
+        """构造分组栏右键菜单，返回 (menu, actions)。
+
+        on_item=False 表示右键点在列表空白处：此时只允许「新建」，其余项
+        全部禁用——原来左下角那排按钮没有「对谁操作」的上下文，收进菜单后
+        必须以「被右键的那一项」为目标，不能悄悄作用到旧选中项上。
+        """
         menu = QMenu(self)
-        act_new = menu.addAction(_("新建分组…"))
-        act_rename = menu.addAction(_("重命名…"))
-        act_delete = menu.addAction(_("删除分组…"))
+        actions = {}
+        if self._current_kind() == GROUP_KIND_VOCAB:
+            actions["new"] = menu.addAction(_("新建生词本…"))
+        else:
+            # 词汇库只能通过导入备份、或把生词本切换属性得到；这里给出
+            # 置灰项 + 说明，比悄悄什么都不显示更容易让用户找到正确入口。
+            actions["new"] = menu.addAction(_("新建词汇库…"))
+            actions["new"].setEnabled(False)
+            actions["new"].setToolTip(_(
+                "词汇库不能右键新建：请导入备份，或把生词本切换为词汇库。"))
         menu.addSeparator()
-        act_up = menu.addAction(_("上移"))
-        act_down = menu.addAction(_("下移"))
+        actions["rename"] = menu.addAction(_("重命名…"))
+        actions["delete"] = menu.addAction(_("删除单词本…"))
+        menu.addSeparator()
         gid = self._current_group
-        act_rename.setEnabled(gid > 0)
-        act_delete.setEnabled(gid > 0 and gid != DEFAULT_GROUP_ID)
-        act_up.setEnabled(gid > 0)
-        act_down.setEnabled(gid > 0)
+        to_library = not (self._wordbook.is_library_group(gid) if gid > 0
+                          else False)
+        # 菜单项显示「切换过去」的目标属性。默认生词本也允许切换——
+        # 用户可能想把兜底分组整体设为受保护的词汇库。
+        actions["kind"] = menu.addAction(
+            _("设为词汇库") if to_library else _("设为生词本"))
+        actions["kind"].setToolTip(_(
+            "词汇库已锁定：不能加入或移出单词；"
+            "生词本可自由增删。切换只改单词本属性，不改动其中的单词。"))
+        menu.addSeparator()
+        actions["up"] = menu.addAction(_("上移"))
+        actions["down"] = menu.addAction(_("下移"))
+
+        real = on_item and gid > 0
+        actions["rename"].setEnabled(real)
+        # 默认生词本不可删除（保证 ★ 始终有可加入的分组），但可重命名
+        actions["delete"].setEnabled(real and gid != DEFAULT_GROUP_ID)
+        actions["kind"].setEnabled(real)
+        actions["up"].setEnabled(real)
+        actions["down"].setEnabled(real)
+        return menu, actions
+
+    def _group_menu(self, pos):
+        item = self._group_list.itemAt(pos)
+        # 右键直接作用于被点的分组，而不是之前选中的那一项
+        if item is not None and item is not self._group_list.currentItem():
+            self._group_list.setCurrentItem(item)
+        menu, actions = self._build_group_menu(item is not None)
         chosen = menu.exec(self._group_list.viewport().mapToGlobal(pos))
-        if chosen is act_new:
+        if chosen is None:      # 用户按 Esc / 点了别处取消
+            return
+        if chosen is actions["new"]:
             self._new_group()
-        elif chosen is act_rename:
+        elif chosen is actions["rename"]:
             self._rename_group()
-        elif chosen is act_delete:
+        elif chosen is actions["delete"]:
             self._delete_group()
-        elif chosen is act_up:
+        elif chosen is actions["kind"]:
+            self._toggle_group_kind()
+        elif chosen is actions["up"]:
             self._move_group(-1)
-        elif chosen is act_down:
+        elif chosen is actions["down"]:
             self._move_group(1)
 
     # ------------------------------------------------------------------ 生词
@@ -467,42 +562,54 @@ class WordbookDialog(QDialog):
         if item is not None:
             self._on_double_clicked(item)
 
-    def _add_to_group(self):
-        words = self._selected_words()
-        if not words:
-            QMessageBox.information(
-                self, _("加入到分组"),
-                _("请先在右侧选择生词（可按住 Ctrl / Shift 多选）。"))
-            return
+    def _build_add_to_group_menu(self):
+        """构造「加入到生词本」子菜单，返回 (menu, actions)。
 
-        groups = self._wordbook.groups()
-        menu = QMenu(self)
+        actions 把每个 QAction 映射到 (group_id, group_name)；「新建生词本…」
+        映射为 None。这样右键菜单可以做真实的子菜单（层级在词表菜单内），
+        不再从底部按钮弹一个位置突兀的独立菜单。
+        """
+        menu = QMenu(_("加入到生词本"), self)
         actions = {}
-        for g in groups:
-            actions[menu.addAction(g.name)] = g.id
+        # 只列生词本属性的单词本：词汇库是锁定的归档，不在这个菜单里出现。
+        for g in self._wordbook.groups():
+            if g.kind == GROUP_KIND_LIBRARY:
+                continue
+            actions[menu.addAction(g.name)] = (g.id, g.name)
         menu.addSeparator()
-        act_new = menu.addAction(_("新建分组…"))
-        chosen = menu.exec(self._btn_add_to.mapToGlobal(
-            self._btn_add_to.rect().bottomLeft()))
-        if chosen is None:
-            return
+        # 注意不要把 _() 直接写进下标赋值目标：i18n 扫描器会把它误判成
+        # 给 `_` 赋值（真实的 UnboundLocalError 陷阱就长这样）。
+        act_new = menu.addAction(_("新建生词本…"))
+        actions[act_new] = None
+        return menu, actions
 
-        if chosen is act_new:
-            name, ok = QInputDialog.getText(
-                self, _("新建分组"), _("分组名称："))
-            if not ok or not (name or "").strip():
+    def _handle_add_choice(self, words, chosen, actions):
+        """执行「加入到生词本」菜单选择；words 是右键时锁定的选中词。"""
+        if chosen is None or chosen not in actions:
+            return
+        target = actions[chosen]
+        if target is None:
+            choice = NewGroupDialog.prompt(
+                self, config=self._config, theme_manager=self._theme_manager,
+                kind=GROUP_KIND_VOCAB, allow_kind_change=False)
+            if choice is None:
                 return
-            g = self._wordbook.add_group((name or "").strip())
+            name, _kind = choice
+            g = self._wordbook.add_group(name, GROUP_KIND_VOCAB)
             if g is None:
                 QMessageBox.warning(
-                    self, _("新建分组"),
-                    _("分组「{}」已存在。").format((name or "").strip()))
+                    self, _("新建生词本"),
+                    _("单词本「{}」已存在。").format(name))
                 return
             gid, gname = g.id, g.name
             self.groupsChanged.emit()
         else:
-            gid = actions.get(chosen)
-            gname = chosen.text()
+            gid, gname = target
+            if self._wordbook.is_library_group(gid):
+                QMessageBox.information(
+                    self, _("加入到生词本"),
+                    _("「{}」是词汇库，已锁定，不能加入新词。").format(gname))
+                return
 
         added = self._wordbook.add_words(words, gid)
         self._note = _("已把 {} 个生词加入「{}」（{} 个已在其中）").format(
@@ -511,60 +618,41 @@ class WordbookDialog(QDialog):
         self.groupsChanged.emit()
         self.wordsChanged.emit()
 
-    def _remove_from_group(self):
-        words = self._selected_words()
+    def _add_to_group(self, words=None):
+        """独立弹菜单的兼容入口（词表右键走子菜单，不用这个方法）。"""
+        words = words if words is not None else self._selected_words()
+        if not words:
+            QMessageBox.information(
+                self, _("加入到生词本"),
+                _("请先在右侧选择生词（可按住 Ctrl / Shift 多选）。"))
+            return
+        menu, actions = self._build_add_to_group_menu()
+        chosen = menu.exec(self._word_list.viewport().mapToGlobal(
+            self._word_list.viewport().rect().center()))
+        self._handle_add_choice(words, chosen, actions)
+
+    def _remove_from_group(self, words=None):
+        words = words if words is not None else self._selected_words()
         gid = self._current_group
         if not words or gid <= 0:
             return
+        if self._wordbook.is_library_group(gid):
+            # 词汇库完全锁定：连确认框都不弹，菜单项也已置灰
+            return
         name = self._current_group_name()
+        # 「移除」从词表右键触发，容易在点右键时误选到相邻项；加二次确认。
+        btn = QMessageBox.question(
+            self, _("从单词本移除"),
+            _("确定从「{}」移除选中的 {} 个生词？\n"
+              "只解除本分组归属，单词本体不会删除；若只属于本分组，"
+              "会自动归入「默认生词本」。").format(name, len(words)),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if btn != QMessageBox.StandardButton.Yes:
+            return
         removed = self._wordbook.remove_words_from_group(words, gid)
         self._note = _("已从「{}」移除 {} 个生词").format(name, removed)
-        self.refresh()
-        self.groupsChanged.emit()
-        self.wordsChanged.emit()
-
-    def _delete_words(self):
-        words = self._selected_words()
-        if not words:
-            return
-        btn = QMessageBox.question(
-            self, _("彻底删除"),
-            _("确定从生词本彻底删除选中的 {} 个生词？\n"
-              "（会同时移除它们在所有分组中的记录，不可撤销）").format(len(words)),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if btn != QMessageBox.StandardButton.Yes:
-            return
-        for w in words:
-            self._wordbook.remove(w)
-        self._note = _("已彻底删除 {} 个生词").format(len(words))
-        self.refresh()
-        self.groupsChanged.emit()
-        self.wordsChanged.emit()
-
-    def _clear_group(self):
-        gid = self._current_group
-        name = self._current_group_name()
-        if gid == ALL_GROUPS:
-            text = _("确定清空整个生词本？\n"
-                     "所有生词及其分组关联都会被删除，不可撤销。")
-        elif gid == DEFAULT_GROUP_ID:
-            text = _("确定清空分组「{}」？\n"
-                     "只属于本分组的生词会被彻底删除"
-                     "（同时也在其它分组的词会保留在那些分组里）。").format(name)
-        else:
-            text = _("确定清空分组「{}」？\n"
-                     "只属于本分组的生词会自动归入「默认分组」，不会丢失。").format(name)
-        btn = QMessageBox.question(
-            self, _("清空"), text,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if btn != QMessageBox.StandardButton.Yes:
-            return
-        self._wordbook.clear(gid)
-        self._note = _("已清空「{}」").format(name)
         self.refresh()
         self.groupsChanged.emit()
         self.wordsChanged.emit()
@@ -620,7 +708,7 @@ class WordbookDialog(QDialog):
         elif len(groups) == 1:
             scope = groups[0].name
         else:
-            scope = _("{} 等 {} 个分组").format(
+            scope = _("{} 等 {} 个单词本").format(
                 groups[0].name if groups else "", len(groups))
         stamp = datetime.now().strftime("%Y%m%d")
         default = f"TinyDict-{self._safe_name(scope)}-{stamp}.{ext}"
@@ -644,8 +732,11 @@ class WordbookDialog(QDialog):
                 # 顶层 groups 只写所选分组，所以连没有生词的空分组也能保留
                 self._write_text(
                     path,
-                    _io.dump_json(rows, [g.name for g in groups],
-                                  datetime.now().isoformat(timespec="seconds")),
+                    _io.dump_json(
+                        rows, [g.name for g in groups],
+                        datetime.now().isoformat(timespec="seconds"),
+                        group_kinds={g.name: g.kind for g in groups},
+                        group_colors={g.name: g.color for g in groups}),
                     "utf-8")
         except OSError as e:
             QMessageBox.warning(
@@ -702,18 +793,18 @@ class WordbookDialog(QDialog):
         attributed = sum(1 for row in rows if row["groups"])
         plain = len(rows) - attributed
         default_name = (self._wordbook.group_name(DEFAULT_GROUP_ID)
-                        or "默认分组")
+                        or "默认生词本")
         shown = "、".join(names[:5])
         if len(names) > 5:
             shown = _("{} 等 {} 个").format(shown, len(names))
-        extra = (_("\n另有 {} 个词没写分组，将放入「{}」。").format(
+        extra = (_("\n另有 {} 个词没写单词本，将放入「{}」。").format(
             plain, default_name) if plain else "")
         btn = QMessageBox.question(
             self, _("导入 {} 个生词").format(len(rows)),
-            _("文件里记录了 {} 个生词的分组：{}。\n"
-              "这些词会回到原来的分组，并保留各自的收藏时间；"
-              "本机没有的同名分组会自动新建。{}\n"
-              "与现有数据合并，不会删除任何已有的分组或生词。").format(
+            _("文件里记录了 {} 个生词的单词本：{}。\n"
+              "这些词会回到原来的单词本，并保留各自的收藏时间；"
+              "本机没有的同名单词本会自动新建。{}\n"
+              "与现有数据合并，不会删除任何已有的单词本或生词。").format(
                 attributed, shown, extra),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes)
@@ -721,7 +812,7 @@ class WordbookDialog(QDialog):
             return
         stat = self._wordbook.restore_rows(rows)
         self._note = _("已导入备份：新增 {} 个生词、"
-                       "{} 条分组归属、{} 个分组").format(
+                       "{} 条单词本归属、{} 个单词本").format(
                            stat['words'], stat['tags'], stat['groups'])
         self.refresh()
         self.groupsChanged.emit()
@@ -736,25 +827,30 @@ class WordbookDialog(QDialog):
         """
         menu = QMenu(self)
         actions = {}
+        # 只列生词本：词汇库锁定，不能作为纯词表导入的目标
         for g in self._wordbook.groups():
+            if g.kind == GROUP_KIND_LIBRARY:
+                continue
             actions[menu.addAction(g.name)] = g.id
         menu.addSeparator()
-        act_new = menu.addAction(_("新建分组…"))
+        act_new = menu.addAction(_("新建生词本…"))
         chosen = menu.exec(self._btn_import.mapToGlobal(
             self._btn_import.rect().bottomLeft()))
         if chosen is None:
             return
 
         if chosen is act_new:
-            name, ok = QInputDialog.getText(
-                self, _("新建分组"), _("分组名称："))
-            if not ok or not (name or "").strip():
+            choice = NewGroupDialog.prompt(
+                self, config=self._config, theme_manager=self._theme_manager,
+                kind=GROUP_KIND_VOCAB, allow_kind_change=False)
+            if choice is None:
                 return
-            g = self._wordbook.add_group((name or "").strip())
+            name, _kind = choice
+            g = self._wordbook.add_group(name, GROUP_KIND_VOCAB)
             if g is None:
                 QMessageBox.warning(
-                    self, _("新建分组"),
-                    _("分组「{}」已存在。").format((name or "").strip()))
+                    self, _("新建生词本"),
+                    _("单词本「{}」已存在。").format(name))
                 return
             gid, gname = g.id, g.name
             self.groupsChanged.emit()
@@ -786,9 +882,9 @@ class WordbookDialog(QDialog):
             return
         btn = QMessageBox.question(
             self, _("导入备份"),
-            _("备份包含 {} 个生词、{} 个分组。\n"
-              "记录了每个词的归属与各分组各自的收藏时间，将按原名还原；\n"
-              "与现有数据合并，不会删除任何已有的分组或生词。").format(
+            _("备份包含 {} 个生词、{} 个单词本。\n"
+              "记录了每个词的归属与各单词本各自的收藏时间，将按原名还原；\n"
+              "与现有数据合并，不会删除任何已有的单词本或生词。").format(
                 len(words), len(payload['groups'])),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes)
@@ -797,32 +893,52 @@ class WordbookDialog(QDialog):
 
         stat = self._wordbook.restore(payload)
         self._note = (_("已导入备份：新增 {} 个生词、"
-                        "{} 条分组归属、{} 个分组").format(
+                        "{} 条单词本归属、{} 个单词本").format(
                             stat['words'], stat['tags'], stat['groups']))
         self.refresh()
         self.groupsChanged.emit()
         self.wordsChanged.emit()
 
+    def _build_word_menu(self, words):
+        """构造词表右键菜单；「加入到生词本」是其中的真实子菜单。
+
+        返回 (menu, add_actions, act_lookup, act_remove)，拆成独立方法既便于
+        测试，也避免菜单层级和动作散落在事件处理里。不再提供「彻底删除」：
+        想去掉词用「从本单词本移除」，只解除归属、不删词本体。
+        """
+        menu = QMenu(self)
+        act_lookup = menu.addAction(_("查词"))
+        menu.addSeparator()
+        add_menu, add_actions = self._build_add_to_group_menu()
+        menu.addMenu(add_menu)
+        act_remove = menu.addAction(
+            _("从「{}」移除").format(self._current_group_name())
+            if self._current_group > 0 else _("从本单词本移除"))
+        is_library = (self._current_group > 0
+                      and self._wordbook.is_library_group(self._current_group))
+        act_remove.setEnabled(self._current_group > 0 and bool(words)
+                              and not is_library)
+        if is_library:
+            act_remove.setToolTip(_("词汇库已锁定，不能移出其中的单词"))
+        return menu, add_actions, act_lookup, act_remove
+
     def _word_menu(self, pos):
         item = self._word_list.itemAt(pos)
         if item is None:
             return
-        menu = QMenu(self)
-        act_lookup = menu.addAction(_("查词"))
-        menu.addSeparator()
-        act_add = menu.addAction(_("加入到分组 ▸"))
-        act_remove = menu.addAction(
-            _("从「{}」移除").format(self._current_group_name())
-            if self._current_group > 0 else _("从本分组移除"))
-        act_remove.setEnabled(self._current_group > 0)
-        menu.addSeparator()
-        act_delete = menu.addAction(_("彻底删除"))
+        # 右键项不在当前多选集合里时先选中它：菜单应作用于被右键的词，
+        # 不是旧的选择（和分组栏右键的处理保持一致）。
+        if item not in self._word_list.selectedItems():
+            self._word_list.setCurrentItem(item)
+        words = self._selected_words()
+
+        menu, add_actions, act_lookup, act_remove = self._build_word_menu(words)
         chosen = menu.exec(self._word_list.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
         if chosen is act_lookup:
             self._on_double_clicked(item)
-        elif chosen is act_add:
-            self._add_to_group()
+        elif chosen in add_actions:
+            self._handle_add_choice(words, chosen, add_actions)
         elif chosen is act_remove:
-            self._remove_from_group()
-        elif chosen is act_delete:
-            self._delete_words()
+            self._remove_from_group(words)

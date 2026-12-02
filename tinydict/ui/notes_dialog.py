@@ -194,7 +194,7 @@ class NotesTransferDialog(QDialog):
                      if r.isChecked()), STRATEGY_MERGE)
 
     def _groups_by_word(self, records):
-        """手机版格式需要每个词所属的生词本名；没有分组的词归到默认分组。"""
+        """手机版格式需要每个词所属的生词本名；没有分组的词归到默认生词本。"""
         if self._wordbook is None:
             return {}
         out = {}

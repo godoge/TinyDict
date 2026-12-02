@@ -308,12 +308,12 @@ class RoundTripTests(unittest.TestCase):
 
     # 词 -> [(分组名, 该分组的收藏时间)]
     DATA = {
-        "apple": [("默认分组", "2026-09-20T10:00:00")],
-        "banana": [("默认分组", "2026-09-20T09:00:00"),
+        "apple": [("默认生词本", "2026-09-20T10:00:00")],
+        "banana": [("默认生词本", "2026-09-20T09:00:00"),
                    ("重点难点", "2026-09-21T11:30:00")],
         "co,ma": [("重点难点", "2026-09-22T09:05:00")],
-        'quote"word': [("默认分组", "2026-09-23T08:00:00")],
-        "行 政": [("默认分组", "2026-09-18T07:00:00"),
+        'quote"word': [("默认生词本", "2026-09-23T08:00:00")],
+        "行 政": [("默认生词本", "2026-09-18T07:00:00"),
                  ("重点难点", "2026-09-19T08:00:00")],
     }
 
@@ -367,7 +367,7 @@ class RoundTripTests(unittest.TestCase):
         self._seed(wb)
         rows = wb.export_rows(ALL_GROUPS)
         by_word = {r[0]: r for r in rows}
-        self.assertEqual(["默认分组", "重点难点"], by_word["banana"][2])
+        self.assertEqual(["默认生词本", "重点难点"], by_word["banana"][2])
         self.assertEqual(["2026-09-20T09:00:00", "2026-09-21T11:30:00"],
                          by_word["banana"][3])
         json_text = io.dump_json(
@@ -388,7 +388,7 @@ class RoundTripTests(unittest.TestCase):
 
         self.assertEqual(5, stat["words"])
         self.assertEqual(7, stat["tags"])
-        self.assertEqual(1, stat["groups"])   # 默认分组本来就在，只新建「重点难点」
+        self.assertEqual(1, stat["groups"])   # 默认生词本本来就在，只新建「重点难点」
         self.assertEqual(expected, self._dump_db(dst_db))
         # 再导出一遍，信息仍然完整（顺序可能变，按词比对）
         again = {r[0]: (r[2], r[3]) for r in dst.export_rows(ALL_GROUPS)}
@@ -428,7 +428,7 @@ class RoundTripTests(unittest.TestCase):
                          [n for n, _ in got["banana"]])
         self.assertEqual(["2026-09-20T09:00:00", "2026-09-21T11:30:00"],
                          [t for _, t in got["banana"]])
-        # 没有归属的词统一落到默认分组（不变量：每个词至少属于一个分组）
+        # 没有归属的词统一落到默认生词本（不变量：每个词至少属于一个分组）
         self.assertTrue(got['quote"word'])
 
     def test_导入Android导出的JSON_每本时间保留(self):
@@ -460,8 +460,8 @@ class RoundTripTests(unittest.TestCase):
         wb.add("banana", 1, added_at="2026-01-01T00:00:00")
         wb.restore_rows(io.parse_rows(CSV))
         got = self._dump_db(wb._db)
-        # 已存在的「默认分组」关系保持原时间；新关系用文件里的时间
-        self.assertIn(("默认分组", "2026-01-01T00:00:00"), got["banana"])
+        # 已存在的「默认生词本」关系保持原时间；新关系用文件里的时间
+        self.assertIn(("默认生词本", "2026-01-01T00:00:00"), got["banana"])
         self.assertIn(("重点难点", "2026-09-21T11:30:00"), got["banana"])
 
 
@@ -542,7 +542,7 @@ class UiTests(unittest.TestCase):
     def test_导出CSV_四列且能被解析回原状(self):
         self.wb.add_group("重点难点")
         ids = {g.name: g.id for g in self.wb.groups()}
-        self.wb.add("banana", ids["默认分组"],
+        self.wb.add("banana", ids["默认生词本"],
                     added_at="2026-09-20T09:00:00")
         self.wb.add("banana", ids["重点难点"],
                     added_at="2026-09-21T11:30:00")
@@ -558,7 +558,7 @@ class UiTests(unittest.TestCase):
         self.assertTrue(raw.startswith(
             b"\xef\xbb\xbfword,groups,added_at,group_added_at\r\n"))
         parsed = io.parse_rows(raw.decode("utf-8-sig"))
-        self.assertEqual(["默认分组", "重点难点"], parsed[0]["groups"])
+        self.assertEqual(["默认生词本", "重点难点"], parsed[0]["groups"])
         self.assertEqual(["2026-09-20T09:00:00", "2026-09-21T11:30:00"],
                          parsed[0]["group_added_at"])
 
@@ -588,11 +588,11 @@ class UiTests(unittest.TestCase):
     def test_只导出一个分组_CSV不带出其它分组(self):
         self.wb.add_group("重点难点")
         ids = {g.name: g.id for g in self.wb.groups()}
-        self.wb.add("shared", ids["默认分组"],
+        self.wb.add("shared", ids["默认生词本"],
                     added_at="2026-09-20T09:00:00")
         self.wb.add("shared", ids["重点难点"],
                     added_at="2026-09-21T11:30:00")
-        self.wb.add("only_default", ids["默认分组"],
+        self.wb.add("only_default", ids["默认生词本"],
                     added_at="2026-09-22T09:00:00")
         out = Path(self._tmp.name) / "part.csv"
         with patch.object(self.dlg, "_ask_export_options",
@@ -612,7 +612,7 @@ class UiTests(unittest.TestCase):
         ids = {g.name: g.id for g in self.wb.groups()}
         self.wb.add("alpha", ids["重点难点"],
                     added_at="2026-09-20T09:00:00")
-        self.wb.add("beta", ids["默认分组"],
+        self.wb.add("beta", ids["默认生词本"],
                     added_at="2026-09-21T09:00:00")
         out = Path(self._tmp.name) / "part.json"
         with patch.object(self.dlg, "_ask_export_options",
@@ -632,7 +632,7 @@ class UiTests(unittest.TestCase):
         self.wb.add_group("重点难点")
         ids = {g.name: g.id for g in self.wb.groups()}
         self.wb.add("alpha", ids["重点难点"])
-        self.wb.add("beta", ids["默认分组"])
+        self.wb.add("beta", ids["默认生词本"])
         out = Path(self._tmp.name) / "part.txt"
         with patch.object(self.dlg, "_ask_export_options",
                           return_value=([ids["重点难点"]], "txt")), \
@@ -643,7 +643,7 @@ class UiTests(unittest.TestCase):
 
     def test_保存时手输的其它后缀按所选格式纠正(self):
         ids = {g.name: g.id for g in self.wb.groups()}
-        self.wb.add("alpha", ids["默认分组"])
+        self.wb.add("alpha", ids["默认生词本"])
         typed = Path(self._tmp.name) / "chosen.json"
         expected = Path(self._tmp.name) / "chosen.csv"
         with patch.object(self.dlg, "_ask_export_options",
@@ -658,7 +658,7 @@ class UiTests(unittest.TestCase):
     def test_部分分组CSV_导入空库不会带出没选的分组(self):
         self.wb.add_group("重点难点")
         ids = {g.name: g.id for g in self.wb.groups()}
-        self.wb.add("shared", ids["默认分组"],
+        self.wb.add("shared", ids["默认生词本"],
                     added_at="2026-09-20T09:00:00")
         self.wb.add("shared", ids["重点难点"],
                     added_at="2026-09-21T11:30:00")
@@ -705,7 +705,7 @@ class ExportDialogTests(unittest.TestCase):
     def _dlg(self, **kw):
         from tinydict.ui.export_dialog import ExportOptionsDialog
         return ExportOptionsDialog(
-            [(1, "默认分组", 3), (2, "重点难点", 1), (3, "空的", 0)], **kw)
+            [(1, "默认生词本", 3), (2, "重点难点", 1), (3, "空的", 0)], **kw)
 
     def test_默认全部生词本_CSV_确定可用(self):
         d = self._dlg()
@@ -809,6 +809,39 @@ class ExportDialogTests(unittest.TestCase):
         self.assertFalse(d._chk_all.isChecked())
         d.accept()
         self.assertEqual([2, 3], d.selected_group_ids)
+
+
+class BackupColorTests(unittest.TestCase):
+    """PC 端可选扩展：备份里保留每本的颜色（Android 会忽略这个键）。"""
+
+    def test_备份写出并解析颜色(self):
+        text = io.dump_json(
+            ROWS, GROUPS, group_kinds={"重点难点": "library"},
+            group_colors={"默认生词本": "#2E5BFF", "重点难点": "#FF9500"})
+        parsed = io.parse_backup(text)
+        self.assertEqual(parsed["group_colors"]["默认生词本"], "#2E5BFF")
+        self.assertEqual(parsed["group_colors"]["重点难点"], "#FF9500")
+        self.assertEqual(parsed["group_kinds"], {"重点难点": "library"})
+        # 没传 group_colors 时保持与 Android 基准串逐字节一致
+        self.assertNotIn("group_colors",
+                         io.dump_json(ROWS, GROUPS, "2026-09-23T08:00:00"))
+
+    def test_恢复到空库保留颜色与词汇库属性(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = Database(Path(d) / "restore_color.db")
+            try:
+                wb = WordBook(db)
+                text = io.dump_json(
+                    ROWS, GROUPS, group_kinds={"重点难点": "library"},
+                    group_colors={"默认生词本": "#2E5BFF",
+                                  "重点难点": "#FF9500"})
+                wb.restore(io.parse_backup(text))
+                groups = {g.name: g for g in wb.groups()}
+                self.assertEqual(groups["默认生词本"].color, "#2E5BFF")
+                self.assertEqual(groups["重点难点"].color, "#FF9500")
+                self.assertTrue(wb.is_library_group(groups["重点难点"].id))
+            finally:
+                db.conn().close()
 
 
 if __name__ == "__main__":

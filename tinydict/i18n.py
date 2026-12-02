@@ -32,13 +32,15 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "输入单词，回车查词": "Type a word, press Enter to look up",
         "输入单词查询，回车查词（Ctrl+Alt+D 显示/隐藏窗口）":
             "Look up a word; press Enter (Ctrl+Alt+D to show/hide window)",
-        "点 ★ 选择加入 / 移出哪些生词本分组":
+        "点 ★ 选择加入 / 移出哪些生词本":
             "Click ★ to choose which wordbook groups to add/remove this entry",
         "词库": "Dictionaries",
         "管理 MDX 词库（导入 / 删除 / 优先级）":
             "Manage MDX dictionaries (import / delete / order)",
         "生词本": "Wordbook",
+        "单词本": "Wordbook",
         "查看生词本": "View wordbook",
+        "查看单词本": "View wordbook",
         "历史": "History",
         "查看查询历史": "View lookup history",
         "更多": "More",
@@ -154,25 +156,87 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
 
         # ---- 生词本 ----
         "分组": "Groups",
+        "分组（右键管理）": "Groups (right-click to manage)",
+        "在分组上点鼠标右键：新建 / 重命名 / 删除 / 切换属性 / 上移下移。"
+        "在空白处点右键可新建单词本。":
+            "Right-click a group to create, rename, delete, change its type "
+            "or reorder it. Right-click empty space to create a group.",
+        "词汇库：已锁定，不能加入或移出单词":
+            "Word library group: locked, words cannot be added or removed",
+        "词汇库已锁定，不能加入新词":
+            "Word library is locked; new words cannot be added",
+        "词汇库已锁定，不能移出其中的单词":
+            "Word library is locked; its words cannot be removed",
+        "词汇库已锁定，不能加入或移出单词":
+            "Word library is locked; words cannot be added or removed",
+        "生词本：可自由增删单词":
+            "Vocabulary book group: words can be freely added or deleted",
         "全部": "All",
-        "清空生词本": "Clear wordbook",
+
+        # ---- 单词本属性：生词本 / 词汇库
+        "词汇库": "Word library",
+        "新建生词本": "New vocabulary book",
+        "新建词汇库…": "New word library…",
+        "已新建生词本「{}」": "Created vocabulary book “{}”",
+        "词汇库不能右键新建：请导入备份，或把生词本切换为词汇库。":
+            "A word library cannot be created from the right-click menu: "
+            "import a backup, or switch a vocabulary book to a word library.",
+        "在单词本上点鼠标右键：新建 / 重命名 / 删除 / 切换属性 / 上移下移。"
+        "生词本可右键新建生词本；词汇库不能右键新建，"
+        "请导入备份或把生词本切换为词汇库。":
+            "Right-click a wordbook to create / rename / delete / change its "
+            "type / reorder it. Right-click blank space in the vocabulary "
+            "tab to create a vocabulary book; word libraries cannot be "
+            "created this way — import a backup or switch a vocabulary book "
+            "to a word library.",
+        "单词本属性：": "Group type:",
+        "生词本（可删除单词）": "Vocabulary book (words can be deleted)",
+        "词汇库（锁定，不可增删）": "Word library (locked, no add or remove)",
+        "输入分组名称": "Enter a group name",
+        "设为词汇库": "Set as word library",
+        "设为生词本": "Set as vocabulary book",
+        "词汇库已锁定：不能加入或移出单词；"
+        "生词本可自由增删。切换只改分组属性，不改动其中的单词。":
+            "A word library is locked: words cannot be added or removed; a "
+            "vocabulary book is fully editable. Changing the type only "
+            "updates the group property, not its words.",
+        "「{}」是词汇库，已锁定，不能加入新词。":
+            "“{}” is a word library and is locked; new words cannot be added.",
+        "词汇库「{}」已创建，但处于锁定状态，不能加入新词；"
+        "可先建生词本分组，整理好后再切换为词汇库。":
+            "Word library “{}” was created but is locked, so no words can be "
+            "added. Create a vocabulary book group first, then switch its "
+            "type to word library once it is ready.",
+        "已把「{}」设为词汇库": "“{}” is now a word library",
+        "已把「{}」设为生词本": "“{}” is now a vocabulary book",
+        "已新建{}「{}」": "Created {} “{}”",
+        "已新建{}分组：{}": "Created {} group: {}",
+        "已新建词汇库「{}」（锁定，不能加入新词）":
+            "Created word library “{}” (locked; no new words can be added)",
+
         "新建": "New",
         "重命名": "Rename",
-        "重命名分组": "Rename group",
+        "重命名单词本": "Rename group",
         "删除": "Delete",
-        "删除分组": "Delete group",
+        "删除单词本": "Delete group",
         "上移": "Move up",
         "下移": "Move down",
-        "加入到分组 ▸": "Add to group ▸",
+        "加入到生词本 ▸": "Add to group ▸",
         "把选中的生词加入其它分组（保留原有分组归属）":
             "Add the selected words to other groups (keeping their existing "
             "group membership)",
-        "从本分组移除": "Remove from this group",
-        "把选中的生词移出当前分组；只属于本分组的词会自动归入「默认分组」":
+        "从本单词本移除": "Remove from this group",
+        "从单词本移除": "Remove from group",
+        "把选中的生词移出当前分组；只属于本分组的词会自动归入「默认生词本」":
             "Remove the selected words from the current group; words that "
-            "belong only to this group auto-move to “Default group”",
-        "彻底删除": "Delete permanently",
-        "清空本分组": "Clear this group",
+            "belong only to this group auto-move to “Default vocabulary book”",
+        "确定从「{}」移除选中的 {} 个生词？\n"
+        "只解除本分组归属，单词本体不会删除；若只属于本分组，"
+        "会自动归入「默认生词本」。":
+            "Remove the selected {} words from “{}”?\n"
+            "This only drops the group membership; the words themselves are "
+            "kept. If they belong only to this group, they move to "
+            "“Default vocabulary book”.",
         "导入…": "Import…",
         "导出生词本": "Export wordbook",
         "从 txt / csv 导入生词，或从 json 备份恢复":
@@ -210,8 +274,10 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "关闭": "Close",
         "全部（{}）": "All ({})",
         "「{}」共 {} 个生词 · 双击查词": "“{}” has {} words · double-click to look up",
+        "「{}」共 {} 个词汇 · 双击查词":
+            "“{}” has {} vocabulary entries · double-click to look up",
         # ---- 生词本搜索 ----
-        "搜索当前分组的生词…": "Search words in this group…",
+        "搜索当前单词本的生词…": "Search words in this group…",
         "只显示包含这段文字的生词（不区分大小写）。"
         "要搜整个生词本，请先在左侧选择「全部」。":
             "Show only words containing this text (case-insensitive). "
@@ -220,58 +286,30 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
             "“{}” matched {} of {} · double-click to look up",
         "清空的是整个「{}」，不受上方搜索影响。":
             "This clears the whole “{}”, regardless of the search above.",
-        "新建分组": "New group",
-        "分组名称：": "Group name:",
-        "分组「{}」已存在。": "Group “{}” already exists.",
-        "已新建分组「{}」": "Created group “{}”",
+        "新建单词本": "New group",
+        "单词本名称：": "Group name:",
+        "单词本「{}」已存在。": "Group “{}” already exists.",
+        "已新建单词本「{}」": "Created group “{}”",
         "已重命名为「{}」": "Renamed to “{}”",
-        "「默认分组」不可删除（可重命名）。\n它是点 ★ 时的兜底分组，"
+        "「默认生词本」不可删除（可重命名）。\n它是点 ★ 时的兜底分组，"
         "删除后新收藏的生词将无处可放。":
-            "“Default group” cannot be deleted (you can rename it).\n"
-            "It is the fallback group when clicking ★; deleting it would leave "
+            "“Default vocabulary book” cannot be deleted (you can rename it).\n"
+            "It is the fallback book when clicking ★; deleting it would leave "
             "newly favorited words with nowhere to go.",
-        "确定删除分组「{}」？": "Delete group “{}”?",
-        "「仅删除分组」：分组内的生词继续保留在生词本中"
-        "（只属于本分组的词会自动归入「默认分组」）。\n"
-        "「同时删除生词」：这些生词将从生词本彻底移除"
-        "（包括它们在其它分组中的记录）。":
-            "“Delete group only”: words in the group stay in the wordbook "
-            "(words belonging only to this group auto-move to “Default group”).\n"
-            "“Delete words too”: these words are removed from the wordbook "
-            "entirely (including their records in other groups).",
-        "仅删除分组": "Delete group only",
-        "同时删除生词": "Delete words too",
+        "确定删除单词本「{}」？": "Delete wordbook “{}”?",
         "取消": "Cancel",
-        "已删除分组「{}」（{} 个生词保留）":
-            "Deleted group “{}” ({} words kept)",
-        "已删除分组「{}」及其中的 {} 个生词":
+        "确定": "OK",
+        "已删除单词本「{}」及其中的 {} 个生词":
             "Deleted group “{}” and its {} words",
-        "新建分组…": "New group…",
+        "新建单词本…": "New group…",
         "重命名…": "Rename…",
-        "删除分组…": "Delete group…",
-        "加入到分组": "Add to group",
+        "删除单词本…": "Delete group…",
+        "加入到生词本": "Add to group",
         "请先在右侧选择生词（可按住 Ctrl / Shift 多选）。":
             "Select words on the right first (hold Ctrl / Shift for multiple).",
         "已把 {} 个生词加入「{}」（{} 个已在其中）":
             "Added {} words to “{}” ({} already there)",
         "已从「{}」移除 {} 个生词": "Removed {} words from “{}”",
-        "确定从生词本彻底删除选中的 {} 个生词？\n"
-        "（会同时移除它们在所有分组中的记录，不可撤销）":
-            "Permanently delete the selected {} words from the wordbook?\n"
-            "(Their records in all groups are also removed, cannot be undone)",
-        "清空": "Clear",
-        "确定清空整个生词本？\n所有生词及其分组关联都会被删除，不可撤销。":
-            "Clear the entire wordbook?\nAll words and their group links are "
-            "deleted, cannot be undone.",
-        "确定清空分组「{}」？\n只属于本分组的生词会被彻底删除"
-        "（同时也在其它分组的词会保留在那些分组里）。":
-            "Clear group “{}”?\nWords belonging only to this group are deleted "
-            "permanently (words also in other groups are kept there).",
-        "确定清空分组「{}」？\n只属于本分组的生词会自动归入「默认分组」，不会丢失。":
-            "Clear group “{}”?\nWords belonging only to this group auto-move to "
-            "“Default group” and are not lost.",
-        "已清空「{}」": "Cleared “{}”",
-        "已彻底删除 {} 个生词": "Permanently deleted {} words",
         "导出": "Export",
         "当前分组没有可导出的生词。":
             "The current group has no words to export.",
@@ -447,17 +485,17 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "已启用 {} 部词库 · {} 词条": "{} dictionaries enabled · {} entries",
         "{} 部（{} 部已就绪）": "{} dictionaries ({} ready)",
         "词库加载中 {}/{}：{}": "Loading dictionaries {}/{}: {}",
-        "已新建分组：{}": "Created group: {}",
+        "已新建单词本：{}": "Created group: {}",
         "已加入「{}」：{}": "Added to “{}”: {}",
         "{} 已在「{}」中": "{} is already in “{}”",
         "已从「{}」移除：{}": "Removed from “{}”: {}",
         "已取消收藏：{}": "Removed from wordbook: {}",
         "{}（{}）": "{name} ({count})",
-        "＋ 新建分组…": "+ New group…",
-        "所属分组：{}\n点 ★ 选择加入 / 移出哪些生词本分组":
+        "＋ 新建单词本…": "+ New group…",
+        "所属单词本：{}\n点 ★ 选择加入 / 移出哪些生词本":
             "Groups: {}\nClick ★ to choose which wordbook groups to add/remove "
             "this entry",
-        "所属分组：{}\n": "Groups: {}\n",
+        "所属单词本：{}\n": "Groups: {}\n",
         "{} · 最近查过": "{} · looked up recently",
 
         # ---- 备份文件解析错误（core/wordbook_io.py）----
@@ -574,6 +612,85 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "三路合并（推荐）": "Three-way merge (recommended)",
         "只补本地没有的": "Only add missing notes",
         "以导入文件为准": "Use imported file",
+
+        # ---- 单词本（原「分组」）术语统一后的文案
+        "单词本（右键管理）": "Wordbooks (right-click to manage)",
+        "在单词本上点鼠标右键：新建 / 重命名 / 删除 / 切换属性 / 上移下移。"
+        "在空白处点右键可新建单词本。":
+            "Right-click a wordbook to create, rename, delete, change its type "
+            "or reorder it. Right-click empty space to create one.",
+        "搜索当前单词本的生词…": "Search words in this wordbook…",
+        "单词本「{}」已存在。": "Wordbook “{}” already exists.",
+        "单词本名称：": "Wordbook name:",
+        "单词本属性：": "Wordbook type:",
+        "删除单词本": "Delete wordbook",
+        "删除单词本…": "Delete wordbook…",
+        "「默认生词本」不可删除（可重命名）。\n"
+        "它是点 ★ 时的兜底单词本，删除后新收藏的生词将无处可放。":
+            "“Default vocabulary book” cannot be deleted (it can be renamed).\n"
+            "It is the fallback wordbook for ★; deleting it would leave new "
+            "favorites nowhere to go.",
+        "确定删除单词本「{}」？\n"
+        "只属于本单词本的词会被直接删除，不可恢复；"
+        "同时属于其它单词本的词会保留其它归属。":
+            "Delete wordbook “{}”?\n"
+            "Words belonging only to this wordbook will be deleted outright; "
+            "this cannot be undone. Words also in other wordbooks keep their "
+            "other memberships.",
+        "已删除单词本「{}」及其中的 {} 个单词":
+            "Deleted wordbook “{}” and its {} words",
+        "词汇库已锁定：不能加入或移出单词；"
+        "生词本可自由增删。切换只改单词本属性，不改动其中的单词。":
+            "A word library is locked: words cannot be added or removed; a "
+            "vocabulary book is editable. Changing type only updates the "
+            "property, not its words.",
+        "加入到生词本": "Add to vocabulary book",
+        "新建生词本…": "New vocabulary book…",
+        "＋ 新建生词本…": "＋ New vocabulary book…",
+        "词汇库「{}」已创建，但处于锁定状态，不能加入新词；"
+        "可先建普通生词本，整理好后再切换为词汇库。":
+            "Word library “{}” was created but is locked; create a vocabulary "
+            "book first and switch its type once it is ready.",
+        "从单词本移除": "Remove from wordbook",
+        "从本单词本移除": "Remove from this wordbook",
+        "所属单词本：{}\n": "Wordbooks: {}\n",
+        "点 ★ 选择加入 / 移出哪些生词本":
+            "Click ★ to add to / remove from vocabulary books",
+        "已新建{}「{}」": "Created {} “{}”",
+        "JSON 完整备份（含单词本结构） (*.json)":
+            "JSON full backup (with wordbook structure) (*.json)",
+        "CSV 表格（含单词本与各单词本收藏时间） (*.csv)":
+            "CSV (with wordbooks and their saved times) (*.csv)",
+        "{} 等 {} 个单词本": "{} and {} other wordbooks",
+        "\n另有 {} 个词没写单词本，将放入「{}」。":
+            "\n{} words have no wordbook and will go to “{}”.",
+        "文件里记录了 {} 个生词的单词本：{}。\n"
+        "这些词会回到原来的单词本，并保留各自的收藏时间；"
+        "本机没有的同名单词本会自动新建。{}\n"
+        "与现有数据合并，不会删除任何已有的单词本或生词。":
+            "The file records wordbooks for {} words: {}.\n"
+            "They return to their original wordbooks with their saved times; "
+            "missing wordbooks are created automatically. {}\n"
+            "Existing data is merged; no wordbook or word is deleted.",
+        "备份包含 {} 个生词、{} 个单词本。\n"
+        "记录了每个词的归属与各单词本各自的收藏时间，将按原名还原；\n"
+        "与现有数据合并，不会删除任何已有的单词本或生词。":
+            "Backup contains {} words and {} wordbooks.\n"
+            "Memberships and per-wordbook saved times are restored by name.\n"
+            "Existing data is merged; no wordbook or word is deleted.",
+        "已导入备份：新增 {} 个生词、{} 条单词本归属、{} 个单词本":
+            "Imported backup: {} new words, {} wordbook links, {} wordbooks",
+        "每行一个词，不含单词本与收藏时间，适合纯词表。":
+            "One word per line; no wordbooks or saved times.",
+        "完整备份：保留单词本结构（含空单词本）与各单词本收藏时间。":
+            "Full backup: keeps the wordbook structure (including empty ones) "
+            "and each wordbook's saved times.",
+        "含单词本与各单词本收藏时间，Excel 可直接打开。":
+            "Includes wordbooks and their saved times; opens directly in Excel.",
+
+        # ---- 词条详情标题条下方的词汇库胶囊
+        "等 {} 个": "and {} more",
+        "收录于词汇库：{}": "In word libraries: {}",
     },
 }
 

@@ -124,7 +124,7 @@ def main():
             return []
 
         def group_name(self, gid):
-            return "默认分组"
+            return "默认生词本"
 
         def has(self, w, g=None):
             return False
