@@ -18,8 +18,11 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtCore import Qt, QPoint
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QMessageBox, QSizePolicy, QSplitter,
+)
 
 from tinydict.core.database import (
     ALL_GROUPS, BOOK_COLORS, Database, GROUP_KIND_LIBRARY, GROUP_KIND_VOCAB,
@@ -323,6 +326,95 @@ class _DialogCase(unittest.TestCase):
     def _shown_words(self):
         return [self.dlg._word_list.item(i).data(Qt.ItemDataRole.UserRole)
                 for i in range(self.dlg._word_list.count())]
+
+    def test_tab栏不滚动且左栏不会被压到出滚动箭头(self):
+        """导入后 splitter 重分配也不能把生词本/词汇库 tab 挤没。
+
+        回归：导入词表后左栏被压到 123px（两个 tab 需 196px），QTabBar
+        默认画出左右滚动箭头、「词汇库」被遮住。现在关掉滚动按钮并给
+        tab 栏 / 左栏 / 窗口各自硬下限，强压 splitter 也保持完整。
+        """
+        tabs = self.dlg._mode_tabs
+        splitter = self.dlg.findChild(QSplitter)
+        left = splitter.widget(0)
+
+        self.assertFalse(tabs.usesScrollButtons())
+        self.assertGreaterEqual(tabs.minimumWidth(), tabs.sizeHint().width())
+        self.assertGreaterEqual(left.minimumWidth(), tabs.minimumWidth())
+        self.assertFalse(splitter.isCollapsible(0))
+        self.assertGreaterEqual(self.dlg.minimumWidth(), 700)
+
+        # 模拟导入后 splitter 被重新分配：反复强压左栏，tab 仍完整可见
+        for target in (0, 40, 100):
+            splitter.setSizes([target, 900])
+            self.app.processEvents()
+            self.assertGreaterEqual(left.width(), tabs.minimumWidth())
+            self.assertGreaterEqual(
+                tabs.tabRect(tabs.count() - 1).right(), 0)
+            self.assertLessEqual(
+                tabs.tabRect(tabs.count() - 1).right(), tabs.width())
+
+        # 窗口缩到最小也保持同样下限
+        self.dlg.resize(300, 400)
+        self.app.processEvents()
+        self.assertGreaterEqual(self.dlg.width(), 700)
+        self.assertGreaterEqual(tabs.width(), tabs.sizeHint().width())
+
+    def test_超长导入提示不撑宽右栏不压缩左栏(self):
+        """回归：导入反馈让计数行 sizeHint 到 669px，splitter 反压左栏。"""
+        splitter = self.dlg.findChild(QSplitter)
+        label = self.dlg._count_label
+
+        self.dlg._note = (
+            "已从 TinyDict-全部-20261202.txt 导入 0 个生词到「默认生词本」"
+            "（121 个已在其中）")
+        self.dlg.refresh()
+        self.app.processEvents()
+
+        # 计数行文字被 elide 成省略号（sizePolicy=Ignored 让它不参与
+        # 右栏 minimumSizeHint，label 自身仍报告内容宽度是正常的）
+        self.assertIn("…", label.text())
+        self.assertLess(len(label.text()), len(self.dlg._count_text))
+        self.assertEqual(label.sizePolicy().horizontalPolicy(),
+                         QSizePolicy.Policy.Ignored)
+        # 右栏最小宽度不再被长文本撑大，左栏 tab 完整
+        self.assertLess(splitter.widget(1).minimumSizeHint().width(), 100)
+        self.assertGreaterEqual(splitter.widget(0).width(),
+                                self.dlg._mode_tabs.minimumWidth())
+        self.assertLessEqual(
+            self.dlg._mode_tabs.tabRect(self.dlg._mode_tabs.count() - 1).right(),
+            self.dlg._mode_tabs.width())
+
+    def test_鼠标拖拽分隔条不能把左栏压到下限以下(self):
+        """回归：真实鼠标拖拽（不是 setSizes）曾绕开 minimumWidth。"""
+        self.dlg.resize(758, 540)
+        self.dlg.show()
+        self.app.processEvents()
+        splitter = self.dlg.findChild(QSplitter)
+        tabs = self.dlg._mode_tabs
+
+        def settle(n=6):
+            for _ in range(n):
+                self.app.processEvents()
+
+        for gx in (10, 68, 100, 150):
+            splitter.setSizes([220, 520])
+            settle()
+            handle = splitter.handle(1)
+            center = handle.rect().center()
+            gx0 = handle.mapToGlobal(center).x()
+            QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=center)
+            local = QPoint(gx - gx0, center.y())
+            QTest.mouseMove(handle, local)
+            settle()
+            QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=local)
+            settle()
+
+            self.assertGreaterEqual(splitter.widget(0).width(),
+                                    tabs.minimumWidth())
+            self.assertGreaterEqual(tabs.width(), tabs.sizeHint().width())
+            self.assertLessEqual(tabs.tabRect(tabs.count() - 1).right(),
+                                 tabs.width())
 
     def test_词汇库不出现在加入菜单且移除禁用(self):
         self._select(self.lib.id)

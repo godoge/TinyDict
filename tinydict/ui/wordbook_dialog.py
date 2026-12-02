@@ -14,12 +14,13 @@
 import os
 from datetime import datetime
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton,
-    QSplitter, QTabBar, QVBoxLayout, QWidget,
+    QSizePolicy, QSplitter, QTabBar, QVBoxLayout, QWidget,
 )
 
 from ..core import wordbook_io as _io
@@ -60,6 +61,11 @@ _COLOR_ROLE = Qt.ItemDataRole.UserRole + 3
 #: 左栏 tab 下标：生词本 / 词汇库。属性决定显示哪个列表。
 _TAB_VOCAB = 0
 _TAB_LIBRARY = 1
+#: 左栏硬下限：两个 tab 的 sizeHint 约 196px，留一点边距。低于此值
+#: QTabBar 就会出现左右滚动箭头、且「词汇库」被裁掉。
+_MIN_LEFT_WIDTH = 210
+#: 单词本对话框整体下限：左栏下限 + 右侧搜索框/词表可用宽度。
+_MIN_DIALOG_WIDTH = 700
 
 
 class WordbookDialog(QDialog):
@@ -78,6 +84,10 @@ class WordbookDialog(QDialog):
 
         self.setWindowTitle(_("单词本"))
         self.resize(780, 540)
+        # 窗口不能窄到把左栏 tab 挤没：两个 tab 的 sizeHint 约 196px，
+        # 左栏还要留列表余量，右栏搜索框/词表至少 400px 才可用。
+        # 这样无论导入后 splitter 怎么重新分配，都不会出现 tab 滚动箭头。
+        self.setMinimumWidth(_MIN_DIALOG_WIDTH)
         self._apply_qss()
 
         self._build_ui()
@@ -86,6 +96,29 @@ class WordbookDialog(QDialog):
         # 主题变化时自动刷新（生词本窗口可能在主题切换时已经打开）
         if self._theme_manager is not None:
             self._theme_manager.theme_changed.connect(self._apply_qss)
+
+    def _on_splitter_moved(self, pos, index):  # noqa: ARG002
+        """分隔条被拖动后立即纠正：左栏不允许小于 tab 完整显示所需宽度。"""
+        # 用 0 延迟回调，避免在 splitterMoved 信号里直接 setSizes 引发递归。
+        QTimer.singleShot(0, self._enforce_min_left)
+
+    def _enforce_min_left(self):
+        """把左栏宽度夹到下限；已在范围内则什么都不做。"""
+        sizes = self._splitter.sizes()
+        if len(sizes) < 2 or sizes[0] >= _MIN_LEFT_WIDTH:
+            return
+        total = sizes[0] + sizes[1]
+        self._splitter.blockSignals(True)
+        self._splitter.setSizes([_MIN_LEFT_WIDTH,
+                                 max(0, total - _MIN_LEFT_WIDTH)])
+        self._splitter.blockSignals(False)
+
+    def resizeEvent(self, event):
+        """窗口缩放后再查一次：有些 Qt 版本会在 resize 时压缩左栏。"""
+        super().resizeEvent(event)
+        if hasattr(self, "_splitter"):
+            QTimer.singleShot(0, self._enforce_min_left)
+            QTimer.singleShot(0, self._elide_count_label)
 
     def _current_mode(self) -> str:
         if self._theme_manager is not None:
@@ -165,11 +198,17 @@ class WordbookDialog(QDialog):
         # 两种属性分开显示：词汇库是锁定的归档，不该和日常生词本混在一列。
         # 用 QTabBar 而不是 QTabWidget，列表控件复用同一个，切换时重填即可。
         self._mode_tabs = QTabBar(objectName="wb_mode_tabs")
+        # 关键：两个 tab 必须始终完整可见。QTabBar 默认在宽度不足时画左右
+        # 滚动箭头（实测左栏压到 123px 就出现），既不美观也会让「词汇库」
+        # 被遮住。关掉滚动按钮，并给 tab 栏和左栏各自硬下限。
+        self._mode_tabs.setUsesScrollButtons(False)
+        self._mode_tabs.setMinimumWidth(_MIN_LEFT_WIDTH - 14)
         self._mode_tabs.addTab(_("生词本"))
         self._mode_tabs.addTab(_("词汇库"))
         self._mode_tabs.setCurrentIndex(_TAB_VOCAB)
         self._mode_tabs.currentChanged.connect(self._on_mode_changed)
         lv.addWidget(self._mode_tabs)
+        left.setMinimumWidth(_MIN_LEFT_WIDTH)
 
         hint = QLabel(_("单词本（右键管理）"), objectName="wb_title")
         hint.setToolTip(_(
@@ -206,6 +245,12 @@ class WordbookDialog(QDialog):
         rv.addWidget(self._search)
 
         self._count_label = QLabel(objectName="wb_count")
+        # 导入反馈会把这行拉到几百像素宽；QLabel 默认 Preferred 策略会把
+        # 它的 sizeHint 计入右栏 minimumSizeHint，窗口不够宽时 splitter
+        # 反过来压缩左栏，导致 tab 被裁掉（用户截图实测）。设 Ignored 让它
+        # 不参与宽度计算，文字超出时手动 elide 加省略号。
+        self._count_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         rv.addWidget(self._count_label)
 
         self._word_list = QListWidget(objectName="wb_word_list")
@@ -220,7 +265,16 @@ class WordbookDialog(QDialog):
         splitter.addWidget(right)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
+        # 左栏不可折叠：即便用户把分隔条一路拖到最左，也保留完整 tab
+        # （left.setMinimumWidth 提供硬下限，这里再禁止折叠双保险）。
+        splitter.setCollapsible(0, False)
         splitter.setSizes([220, 520])
+        # splitter 的 minimumWidth 在鼠标快速拖拽 / 窗口缩放的某些时序下
+        # 会被绕过（用户截图里左栏被压到 60px）。用 splitterMoved 信号做
+        # 第二道闸门：任何一次改动后都把左栏 clamp 回下限，异步执行避免
+        # 在信号回调里改 sizes 造成递归。
+        self._splitter = splitter
+        splitter.splitterMoved.connect(self._on_splitter_moved)
         layout.addWidget(splitter, stretch=1)
 
         # ---- 底部操作
@@ -351,7 +405,19 @@ class WordbookDialog(QDialog):
                 self._current_group_name(), total)
         if self._note:
             text += f" · {self._note}"
-        self._count_label.setText(text)
+        self._count_text = text
+        self._elide_count_label()
+
+    def _elide_count_label(self):
+        """计数行按当前可用宽度裁成「…」，长导入反馈不撑宽布局。"""
+        text = getattr(self, "_count_text", "")
+        label = self._count_label
+        width = max(40, label.width())
+        elided = QFontMetrics(label.font()).elidedText(
+            text, Qt.TextElideMode.ElideRight, width)
+        # 避免 elide 结果与旧文本相同却仍触发重绘
+        if label.text() != elided:
+            label.setText(elided)
 
     def _current_group_name(self) -> str:
         """当前分组的名称（不带计数后缀），跨语言安全。

@@ -304,7 +304,7 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "新建单词本…": "New group…",
         # ---- 导入目标弹窗 ----
         "导入到单词本": "Import into wordbook",
-        "导入 {} 个生词到：": "Import {} words into:",
+        "导入 {} 个词汇到：": "Import {} entries into:",
         "导入到：": "Import into:",
         "输入单词本名称": "Enter wordbook name",
         "生词本（可增删）": "Vocabulary book (editable)",

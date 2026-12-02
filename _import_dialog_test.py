@@ -18,7 +18,9 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QLabel, QSplitter,
+)
 
 from tinydict.core.database import (
     Database, GROUP_KIND_LIBRARY, GROUP_KIND_VOCAB,
@@ -100,6 +102,18 @@ class DialogTests(unittest.TestCase):
         dlg._name_edit.setText("   ")
         dlg._on_accept()
         self.assertNotEqual(dlg.result(), QDialog.DialogCode.Accepted)
+
+    def test_提示用词汇且弹窗高度紧凑(self):
+        dlg = ImportTargetDialog(self.groups, count=121)
+        dlg.show()
+        self.app.processEvents()
+        hint = next(w for w in dlg.findChildren(QLabel)
+                    if w.text().startswith("导入 "))
+        self.assertEqual(hint.text(), "导入 121 个词汇到：")
+        # 提示 label 不再被垂直拉伸到 120px（sizeHint 约 16px）
+        self.assertLess(hint.height(), 30)
+        # 弹窗按内容收紧，不再留一大片空白（旧版固定 210px）
+        self.assertLess(dlg.height(), 130)
 
 
 class ImportWriteTests(unittest.TestCase):

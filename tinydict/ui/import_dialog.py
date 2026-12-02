@@ -11,7 +11,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
-    QLineEdit, QRadioButton, QVBoxLayout, QWidget,
+    QLineEdit, QSizePolicy, QRadioButton, QVBoxLayout, QWidget,
 )
 
 from ..core.database import GROUP_KIND_LIBRARY, GROUP_KIND_VOCAB
@@ -46,7 +46,15 @@ class ImportTargetDialog(QDialog):
 
         self.setWindowTitle(_("导入到单词本"))
         self.resize(380, 210)
+        # 高度交给布局按内容算：固定 210 时提示 label 被垂直拉伸到 120px
+        # （sizeHint 只有 18px），上下留出一大片空白（用户截图实测）。
+        # resize 保留作为初始宽度，show 时 Qt 用 sizeHint 收紧高度。
+        self.setSizePolicy(QSizePolicy.Policy.Preferred,
+                           QSizePolicy.Policy.Minimum)
         self._build_ui(count)
+        # 按内容收紧高度：隐藏「新建」表单后内容只需要一行提示 + 下拉 + 按钮，
+        # 固定 210 会把提示 label 垂直拉高、留下大片空白。
+        self.resize(self.width(), self.sizeHint().height())
         self._apply_qss()
         if self._theme_manager is not None:
             self._theme_manager.theme_changed.connect(self._apply_qss)
@@ -66,8 +74,11 @@ class ImportTargetDialog(QDialog):
         layout.setContentsMargins(14, 14, 14, 12)
         layout.setSpacing(8)
 
-        label = _("导入 {} 个生词到：").format(count) if count else _("导入到：")
-        layout.addWidget(QLabel(label))
+        label = _("导入 {} 个词汇到：").format(count) if count else _("导入到：")
+        hint = QLabel(label)
+        hint.setSizePolicy(QSizePolicy.Policy.Preferred,
+                           QSizePolicy.Policy.Fixed)
+        layout.addWidget(hint)
 
         self._combo = QComboBox(objectName="id_combo")
         for g in self._groups:
@@ -118,6 +129,8 @@ class ImportTargetDialog(QDialog):
     def _on_target_changed(self):
         is_new = self._combo.currentData()[0] == _NEW_GROUP_ID
         self._new_box.setVisible(is_new)
+        # 展开 / 收起新建表单后按内容重算高度，避免空的空白区。
+        self.resize(self.width(), self.sizeHint().height())
         if is_new:
             self._name_edit.setFocus()
             self._name_edit.selectAll()
