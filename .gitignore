@@ -48,3 +48,7 @@ push.bat
 # Windows 保留名残留文件（无法删除，仅作噪音隔离）
 nul
 
+
+# 临时发布说明草稿 / 测试截图（不入库）
+_release_notes_*.md
+_scrollbar_*.png
