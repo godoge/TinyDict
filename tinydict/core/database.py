@@ -686,9 +686,15 @@ class Database:
         c.commit()
         return added
 
-    def wordbook_add_words(self, words: Sequence[str], group_id: int) -> int:
-        """批量加入分组，返回新增的关联条数（已在该分组的跳过）。"""
-        return self.wordbook_add_rows([(w, "") for w in words], group_id)
+    def wordbook_add_words(self, words: Sequence[str], group_id: int,
+                           allow_library: bool = False) -> int:
+        """批量加入分组，返回新增的关联条数（已在该分组的跳过）。
+
+        ``allow_library=True`` 只给导入路径用：导入本身就是建立 / 填充
+        词汇库的方式，与备份恢复同等语义。
+        """
+        return self.wordbook_add_rows(
+            [(w, "") for w in words], group_id, allow_library)
 
     def wordbook_remove(self, word: str) -> bool:
         """从单词本彻底删除（含全部分组关联）。

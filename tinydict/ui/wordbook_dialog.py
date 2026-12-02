@@ -32,6 +32,7 @@ from . import icons as _icons
 from . import theme as _theme
 from .export_dialog import ExportOptionsDialog
 from .group_dialog import NewGroupDialog
+from .import_dialog import ImportTargetDialog, name_without_extension
 
 #: 导入的文件类型过滤器。
 _IMPORT_FILTER = ("生词文件 (*.txt *.csv *.json);;CSV 表格 (*.csv);;"
@@ -820,48 +821,41 @@ class WordbookDialog(QDialog):
 
     def _import_plain(self, words: list, filename: str,
                       added_times: list = None):
-        """把读到的词表导入用户指定的分组（分组由弹出的菜单选择）。
+        """弹窗选择导入到哪个单词本（含词汇库），或新建一个。
 
-        文件里如果写了词级收藏时间（旧 CSV 的 added_at 列），一并还原，
-        而不是全部记成「导入那一刻」。
+        弹窗替代原先挂在导入按钮下方的临时菜单：目标更醒目，新建时名称
+        预填「文件名去扩展名」且可改、属性可选生词本 / 词汇库。导入是写入
+        词汇库的正当入口，故写词走 allow_library=True（恢复语义）。
+        文件里写了词级收藏时间时一并还原，而不是记成「导入那一刻」。
         """
-        menu = QMenu(self)
-        actions = {}
-        # 只列生词本：词汇库锁定，不能作为纯词表导入的目标
-        for g in self._wordbook.groups():
-            if g.kind == GROUP_KIND_LIBRARY:
-                continue
-            actions[menu.addAction(g.name)] = g.id
-        menu.addSeparator()
-        act_new = menu.addAction(_("新建生词本…"))
-        chosen = menu.exec(self._btn_import.mapToGlobal(
-            self._btn_import.rect().bottomLeft()))
-        if chosen is None:
+        choice = ImportTargetDialog.prompt(
+            self, groups=self._wordbook.groups(),
+            default_name=name_without_extension(filename),
+            count=len(words), config=self._config,
+            theme_manager=self._theme_manager)
+        if choice is None:
             return
+        gid, name, kind = choice
 
-        if chosen is act_new:
-            choice = NewGroupDialog.prompt(
-                self, config=self._config, theme_manager=self._theme_manager,
-                kind=GROUP_KIND_VOCAB, allow_kind_change=False)
-            if choice is None:
-                return
-            name, _kind = choice
-            g = self._wordbook.add_group(name, GROUP_KIND_VOCAB)
+        if gid == 0:                       # 新建单词本
+            g = self._wordbook.add_group(name, kind)
             if g is None:
                 QMessageBox.warning(
-                    self, _("新建生词本"),
+                    self, _("导入到单词本"),
                     _("单词本「{}」已存在。").format(name))
                 return
             gid, gname = g.id, g.name
             self.groupsChanged.emit()
         else:
-            gid, gname = actions[chosen], chosen.text()
+            gname = next((x.name for x in self._wordbook.groups()
+                          if x.id == gid), "")
 
         if added_times and any((t or "").strip() for t in added_times):
             added = self._wordbook.add_words_with_times(
-                list(zip(words, added_times)), gid)
+                list(zip(words, added_times)), gid, allow_library=True)
         else:
-            added = self._wordbook.add_words(words, gid)
+            added = self._wordbook.add_words(
+                words, gid, allow_library=True)
         dup = len(words) - added
         self._note = (_("已从 {} 导入 {} 个生词到「{}」{}").format(
             filename, added, gname,

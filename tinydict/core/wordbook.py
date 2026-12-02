@@ -104,20 +104,29 @@ class WordBook:
             return False
         return self._db.wordbook_add(word, group_id, added_at)
 
-    def add_words(self, words: Sequence[str], group_id: int) -> int:
-        """批量把生词加入分组，返回新增的关联条数。"""
-        return self._db.wordbook_add_words(words, group_id)
+    def add_words(self, words: Sequence[str], group_id: int,
+                  allow_library: bool = False) -> int:
+        """批量把生词加入分组，返回新增的关联条数。
+
+        默认拒绝写词汇库；导入路径显式传 ``allow_library=True``（恢复语义，
+        与备份导入一致），因为「导入」正是创建 / 填充词汇库的正当入口。
+        """
+        return self._db.wordbook_add_words(
+            words, group_id, allow_library=allow_library)
 
     def add_words_with_times(self, rows: Sequence[Tuple[str, str]],
-                             group_id: int) -> int:
+                             group_id: int,
+                             allow_library: bool = False) -> int:
         """批量加入分组并保留文件里记录的时间；``rows`` 是 ``(词, 时间)`` 列表。
 
         用于「CSV 里写了 added_at、但没写 groups」的旧文件：仍然按用户选的
-        分组导入，但收藏时间不再是导入那一刻。
+        分组导入，但收藏时间不再是导入那一刻。``allow_library`` 同上，仅
+        导入路径放行。
         """
         clean = [(word, normalize_added_at(stamp))
                  for word, stamp in rows]
-        return self._db.wordbook_add_rows(clean, group_id)
+        return self._db.wordbook_add_rows(
+            clean, group_id, allow_library=allow_library)
 
     def remove(self, word: str) -> bool:
         """从生词本彻底删除（含全部分组关联）。"""
